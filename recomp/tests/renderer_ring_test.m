@@ -7,7 +7,8 @@ int main(void)
 {
     @autoreleasepool {
         setenv("DSR_RINGMB", "4", 1);
-        id<MTLDevice> dev = MTLCreateSystemDefaultDevice(); assert(dev);
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        if (!dev) { puts("SKIP: no Metal device"); return 0; }
         DSRRenderer *r = dsr_renderer_create(dev); assert(r);
         const uint32_t n = 2400 * 600 * 4; uint32_t off;
         uint8_t *p = ring_alloc(r, n, &off);

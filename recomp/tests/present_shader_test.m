@@ -27,9 +27,11 @@ static void setup(DSRRenderer *r)
 static uint32_t *draw(id<MTLDevice> dev, DSRRenderer *r, int w, int h)
 {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
-    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; d.storageMode = MTLStorageModeShared;
+    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; d.storageMode = dev.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
     id<MTLTexture> t = [dev newTextureWithDescriptor:d];
-    (void)dsr_renderer_present_to(r, t); dsr_renderer_flush(r, 1);       /* the renderer commits; wait for the GPU */
+    id<MTLCommandBuffer> cb = dsr_renderer_present_to(r, t);
+    if (cb && !dev.hasUnifiedMemory) { id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder]; [bl synchronizeResource:t]; [bl endEncoding]; }
+    dsr_renderer_flush(r, 1);       /* the renderer commits; wait for the GPU */
     uint32_t *px = malloc((size_t)w * h * 4);
     [t getBytes:px bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
     return px;

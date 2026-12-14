@@ -44,7 +44,8 @@ static void quad(void){
 int main(int argc,char **argv){
  @autoreleasepool {
  G_MEM=calloc(1,32*1024*1024);
- setenv("DSR_RENDER_SCALE","2",1);renderer=dsr_renderer_create(MTLCreateSystemDefaultDevice());assert(renderer);
+ id<MTLDevice> dev=MTLCreateSystemDefaultDevice();if(!dev){printf("SKIP: no Metal device\n");return 0;}
+ setenv("DSR_RENDER_SCALE","2",1);renderer=dsr_renderer_create(dev);assert(renderer);
  API(grGlideInit,0);assert(API(grGet,3,0xfu,4u,0x3000u)==4&&rt_r32(G_MEM,0x3000)==1);
  assert(API(grGet,3,0x13u,4u,0x3000u)==4&&rt_r32(G_MEM,0x3000)==1);
  assert(!API(grGet,3,0x13u,16u,0x3000u));assert(!API(grGet,3,0x999u,4u,0x3000u));

@@ -39,7 +39,8 @@ int main(void)
 {
     @autoreleasepool {
         CheckedDevice *device = [CheckedDevice alloc];
-        device.realDevice = MTLCreateSystemDefaultDevice(); assert(device.realDevice);
+        device.realDevice = MTLCreateSystemDefaultDevice();
+        if (!device.realDevice) { puts("SKIP: no Metal device"); return 0; }
         setenv("DSR_RINGMB", "4", 1);
         DSRRenderer *renderer = dsr_renderer_create((id<MTLDevice>)device); assert(renderer);
         assert(device.copies >= 1);

@@ -9,18 +9,43 @@
 # check_release.py fails the release otherwise. The game piece is a separate library the executable links weakly, so the app
 # runs before the game exists and binds it once setup has built it (setup_ui.m restarts itself with the library path set).
 set -euo pipefail
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"   # what the app runs on: macOS 14 or later (the bundled clang needs 14)
-HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; S="$HERE/setup"; GJ="$(cd "$(dirname "${GAME_JSON:-$S/game.json}")" && pwd)/$(basename "${GAME_JSON:-$S/game.json}")"; GAME="$(cd "${1:?usage: make_release.sh <game folder> <tag>}" && pwd)"; TAG="${2:?tag}"
+ARCH="${RELEASE_ARCH:-$(uname -m)}"
+DEF_MINOS=14.0; [ "$ARCH" = x86_64 ] && DEF_MINOS=13.0
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-$DEF_MINOS}"   # what the app runs on (LLVM 23 arm64 needs 14; x86_64 supports 13+)
+HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; S="$HERE/setup"; GJ="$(cd "$(dirname "${GAME_JSON:-$S/game.json}")" && pwd)/$(basename "${GAME_JSON:-$S/game.json}")"
+NO_GAME=""
+if [ "${1:-}" = "--no-game" ]; then NO_GAME=1; shift; GAME=""; TAG="${1:?usage: make_release.sh --no-game <tag>}"
+else GAME="$(cd "${1:?usage: make_release.sh <game folder> <tag>}" && pwd)"; TAG="${2:?tag}"; fi
 j() { python3 -c 'import json,os,sys; v=json.load(open(sys.argv[1])); v=v.get(sys.argv[2],sys.argv[3] if len(sys.argv)>3 else ""); x=lambda s: os.path.expandvars(s) if isinstance(s,str) else s; print(" ".join(map(str,map(x,v))) if isinstance(v,list) else x(v))' "$GJ" "$@"; }   # $DEPS, $HOME... in values are filled in
 NAME="$(j name)"; BIN="$(j binary)"; SLUG="${NAME// /-}"; OUTREL="$(j out work/full)"
-REPO_NAME="$(basename "$ROOT")"; B="$HOME/ProjectBuilds/$REPO_NAME"; REL="$B/release"; mkdir -p "$REL" "$B/recomp/work"
-[ -e "$HERE/work" ] || { ln -s "$B/recomp/work" "$HERE/work"; C="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)"; grep -qxF recomp/work "$C/info/exclude" || echo recomp/work >> "$C/info/exclude"; }
+ASSET_SUFFIX="${RELEASE_ASSET_SUFFIX:-}"; [ -n "$ASSET_SUFFIX" ] || { [ "$ARCH" = x86_64 ] && ASSET_SUFFIX="-intel" || ASSET_SUFFIX=""; }
+RELEASE_REPO="${RELEASE_REPO:-$(j release_repo)}"
+REPO_NAME="$(basename "$ROOT")"; B="${RELEASE_BUILD_DIR:-$HOME/ProjectBuilds/$REPO_NAME}"; REL="$B/release"; mkdir -p "$REL" "$B/recomp/work"
+[ -e "$HERE/work" ] || { ln -s "$B/recomp/work" "$HERE/work"; C="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"; [ -n "$C" ] && { grep -qxF recomp/work "$C/info/exclude" 2>/dev/null || echo recomp/work >> "$C/info/exclude"; }; }
 if [ -L "$HERE/.venv" ] && [ ! -e "$HERE/.venv" ]; then rm -f "${HERE:?}/.venv"; fi   # a link left dangling by a moved build folder
-[ -x "$HERE/.venv/bin/python" ] || { python3 -m venv "$HERE/.venv"; "$HERE/.venv/bin/pip" install -q capstone==5.0.7 unicorn==2.1.4; }
-TK="$HOME/ProjectBuilds/_toolkit/toolkit.tar.xz"; [ -f "$TK" ] || "$S/make_toolkit.sh" "$TK"
+if [ -z "$NO_GAME" ]; then
+  [ -x "$HERE/.venv/bin/python" ] || { python3 -m venv "$HERE/.venv"; "$HERE/.venv/bin/pip" install -q capstone==5.0.7 unicorn==2.1.4; }
+else
+  [ -x "$HERE/.venv/bin/python" ] || python3 -m venv "$HERE/.venv"
+fi
+TK="${TOOLKIT_PATH:-$HOME/ProjectBuilds/_toolkit/toolkit-$ARCH.tar.xz}"; [ -f "$TK" ] || TOOLKIT_ARCH="$ARCH" "$S/make_toolkit.sh" "$TK"
 export HERE; if [ -n "$(j deps)" ]; then DEPS="$(cd "$HERE" && bash "$(j deps)" | tail -1)"; export DEPS; fi   # libraries built for this release's macOS (Homeworld: SDL, glslang): $DEPS
-if [ -z "${SKIP_FULL_BUILD:-}" ]; then echo "== full build (for the runtime's objects and to prove this tree builds)"; (cd "$HERE"; GAME="$GAME" bash -c "$(j build)" 2>&1 | tail -2); fi
-OUT="$HERE/$OUTREL"; O="$OUT/obj/easy"; rm -rf "${O:?}"; mkdir -p "$O" "$OUT/obj/host"; export OUT
+OUT="$HERE/$OUTREL"
+if [ -n "$NO_GAME" ]; then
+  echo "== runtime + host build (no game files, arch=$ARCH)"
+  mkdir -p "$OUT/obj/rt" "$OUT/obj/host" "$OUT/app"
+  python3 "$HERE/tools/gen_imptab.py" "$OUT/imptab.c" "$HERE"/runtime/win32/*.c
+  for f in "$HERE"/runtime/win32/*.c "$OUT/imptab.c"; do
+    opt="$(j rt_opt -O1)"; [ "$(basename "$f")" = native.c ] && opt="-O3 -ffp-contract=off"
+    clang -arch "$ARCH" -c $opt -g -Wall -Wno-unused-function -I "$HERE/runtime" -I "$HERE/runtime/win32" $(for d in $(j rt_includes); do echo -I "$HERE/$d"; done) $(j rt_cflags) -o "$OUT/obj/rt/$(basename "$f" .c).o" "$f"
+  done
+  clang -arch "$ARCH" -c -O2 -fobjc-arc -Wall -Wno-unused-function -o "$OUT/obj/host/renderer.o" "$ROOT/src/renderer/renderer.m"
+  clang -arch "$ARCH" -c -O2 -fobjc-arc -Wall -Wno-unused-function -o "$OUT/obj/host/launcher.o" "$HERE/host/launcher.m"
+  cp "$ROOT/src/renderer/shaders.metal" "$ROOT/src/dsr/dsr_snapshot.bin" "$OUT/app/"
+elif [ -z "${SKIP_FULL_BUILD:-}" ]; then
+  echo "== full build (for the runtime's objects and to prove this tree builds)"; (cd "$HERE"; GAME="$GAME" bash -c "$(j build)" 2>&1 | tail -2)
+fi
+O="$OUT/obj/easy"; rm -rf "${O:?}"; mkdir -p "$O" "$OUT/obj/host"; export OUT
 OLDEST="$(ls -tr "$OUT"/obj/host/*.o "$OUT"/obj/rt/*.o 2>/dev/null | head -1 || true)"   # (Homeworld's host is in obj/rt)
 if [ -n "${SKIP_FULL_BUILD:-}" ] && [ -n "$OLDEST" ]; then   # objects built for another macOS than this release's: build them again
   M="$(otool -l "$OLDEST" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
@@ -30,11 +55,11 @@ if [ -n "${SKIP_FULL_BUILD:-}" ] && [ -n "$OLDEST" ]; then for f in "$HERE"/host
   case " ${SUITE_LAUNCHER:-} " in *" $(basename "$f") "*) continue;; esac   # a suite's launch window: not part of this game's binary
   if [ -e "$f" ] && [ "$f" -nt "$OLDEST" ]; then echo "make_release: host/$(basename "$f") changed since the last full build: run without SKIP_FULL_BUILD" >&2; exit 1; fi; done; fi
 echo "== the runtime, split from the game"
-clang -c $(j rt_opt -O1) -g -Wall -Wno-unused-function -fno-strict-aliasing -DRT_SPLIT $(j rt_cflags) -I "$HERE/runtime" -I "$HERE/runtime/win32" $(for d in $(j rt_includes); do echo -I "$HERE/$d"; done) -o "$OUT/obj/rt/rt.o" "$HERE/runtime/rt.c"
+clang -arch "$ARCH" -c $(j rt_opt -O1) -g -Wall -Wno-unused-function -fno-strict-aliasing -DRT_SPLIT $(j rt_cflags) -I "$HERE/runtime" -I "$HERE/runtime/win32" $(for d in $(j rt_includes); do echo -I "$HERE/$d"; done) -o "$OUT/obj/rt/rt.o" "$HERE/runtime/rt.c"
 HM="$(j host_main host/main.m)"; HI=(); for d in $(j host_includes); do HI+=(-I "$HERE/$d"); done   # the host's main file (The Sims: host/sims_mac.m)
-clang -c -O2 -fobjc-arc -Wall -Wno-unused-function -DDS_EASY_INSTALL $(j host_cflags) -I "$HERE/runtime" ${HI[@]+"${HI[@]}"} -DDS_BUILD="\"$TAG\"" -o "$OUT/obj/host/$(basename "$HM" .m).o" "$HERE/$HM"
+clang -arch "$ARCH" -c -O2 -fobjc-arc -Wall -Wno-unused-function -DDS_EASY_INSTALL $(j host_cflags) -I "$HERE/runtime" ${HI[@]+"${HI[@]}"} -DDS_BUILD="\"$TAG\"" -o "$OUT/obj/host/$(basename "$HM" .m).o" "$HERE/$HM"
 XD=(); for d in $(j extra_obj_dirs); do XD+=("$OUT/$d"); done                                                 # more of the app's own objects (The Sims: obj/spirv-cross)
-clang -c -O2 -fobjc-arc -Wall -o "$OUT/obj/host/setup_ui.o" "$S/setup_ui.m"
+clang -arch "$ARCH" -c -O2 -fobjc-arc -Wall -o "$OUT/obj/host/setup_ui.o" "$S/setup_ui.m"
 cat > "$O/stub.c" <<'STUB'
 #include <stdint.h>
 const char rt_fntab[1], rt_images[1], rt_imptab[1]; const unsigned rt_fntab_n, rt_images_n, rt_imptab_n; __thread uint32_t rt_host_rc;
@@ -43,17 +68,19 @@ STUB
 # "game_objects" belong to the game (Homeworld's lifted Mach-O tables, compiled by setup: "game_sources")
 NOT="$(for f in $(j skip_objects) $(j game_objects); do printf '%s|' "$f"; done)"
 find "$OUT/obj/rt" "$OUT/obj/host" ${XD[@]+"${XD[@]}"} -name '*.o' | { if [ -n "$NOT" ]; then grep -vE "/(${NOT%|})$"; else cat; fi; } > "$O/objs.txt"
-GO=(); for f in $(j game_objects); do GO+=("$OUT/obj/rt/$f"); done
-comm -12 <(xargs nm -u < "$O/objs.txt" | awk '/^_/{print $1}' | sort -u) <(nm -gU "$OUT"/obj/*.o ${GO[@]+"${GO[@]}"} 2>/dev/null | awk 'NF==3{print $3}' | sort -u) > "$O/from_game.txt"   # what the runtime takes from the game code
-{ grep '^_f_' "$O/from_game.txt" || true; } | sed -E 's/^_(.*)$/void \1(void) {}/' >> "$O/stub.c"   # game functions it calls directly
-{ grep -v '^_f_' "$O/from_game.txt" || true; } | sed -E 's/^_//' | { grep -vxE 'rt_fntab|rt_images|rt_imptab|rt_fntab_n|rt_images_n|rt_imptab_n|rt_host_rc' || true; } | sed -E 's/^(.*)$/const char \1[1];/' >> "$O/stub.c"   # and its other tables (Delta Force: rt_blocks)
-clang -dynamiclib -arch arm64 -install_name @rpath/libgame.dylib -o "$O/libgame.dylib" "$O/stub.c"
+if [ -z "$NO_GAME" ]; then
+  GO=(); for f in $(j game_objects); do GO+=("$OUT/obj/rt/$f"); done
+  comm -12 <(xargs nm -u < "$O/objs.txt" | awk '/^_/{print $1}' | sort -u) <(nm -gU "$OUT"/obj/*.o ${GO[@]+"${GO[@]}"} 2>/dev/null | awk 'NF==3{print $3}' | sort -u) > "$O/from_game.txt"   # what the runtime takes from the game code
+  { grep '^_f_' "$O/from_game.txt" || true; } | sed -E 's/^_(.*)$/void \1(void) {}/' >> "$O/stub.c"   # game functions it calls directly
+  { grep -v '^_f_' "$O/from_game.txt" || true; } | sed -E 's/^_//' | { grep -vxE 'rt_fntab|rt_images|rt_imptab|rt_fntab_n|rt_images_n|rt_imptab_n|rt_host_rc' || true; } | sed -E 's/^(.*)$/const char \1[1];/' >> "$O/stub.c"   # and its other tables (Delta Force: rt_blocks)
+fi
+clang -dynamiclib -arch "$ARCH" -install_name @rpath/libgame.dylib -o "$O/libgame.dylib" "$O/stub.c"
 FW=(); for f in $(j frameworks); do FW+=(-framework "$f"); done
 if [ -n "${SUITE_APP:-}" ]; then A="$SUITE_APP"; else A="$REL/$NAME.app"; rm -rf "${A:?}"; fi; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources/setup"
-clang -o "$A/Contents/MacOS/$BIN" -filelist "$O/objs.txt" -Wl,-weak_library,"$O/libgame.dylib" -Wl,-export_dynamic -Wl,-rpath,@executable_path/../Frameworks "${FW[@]}" -lz $(j link_flags)
+clang -arch "$ARCH" -o "$A/Contents/MacOS/$BIN" -filelist "$O/objs.txt" -Wl,-weak_library,"$O/libgame.dylib" -Wl,-export_dynamic -Wl,-rpath,@executable_path/../Frameworks "${FW[@]}" -lz $(j link_flags)
 for f in $(j app_files "shaders.metal dsr_snapshot.bin"); do cp "$OUT/app/$f" "$A/Contents/MacOS/"; done   # what the app reads beside its executable
 for g in $(j dylibs); do mkdir -p "$A/Contents/Frameworks"; cp -a "$DEPS"/lib/$g "$A/Contents/Frameworks/"; done   # the libraries it links from $DEPS (@rpath)
-[ -n "${SUITE_APP:-}" ] || { sed -e "s|@REPO@|$(j release_repo)|; s|@ASSET@|$SLUG.zip|" "$S/update.sh" > "$A/Contents/MacOS/update"; chmod +x "$A/Contents/MacOS/update"; }
+[ -n "${SUITE_APP:-}" ] || { sed -e "s|@REPO@|$RELEASE_REPO|; s|@ASSET@|$SLUG$ASSET_SUFFIX.zip|" "$S/update.sh" > "$A/Contents/MacOS/update"; chmod +x "$A/Contents/MacOS/update"; }
 echo "== setup files"
 R="$A/Contents/Resources/setup"; mkdir -p "$R/tools" "$R/runtime" "$R/lists"
 cp "$S/setup.py" "$S/game_tls.c" "$R/"; cp -R "$S/include" "$R/include"; cp "$HERE"/tools/*.py "$R/tools/"; cp "$HERE"/runtime/rt*.h "$R/runtime/"; cp "$TK" "$R/toolkit.tar.xz"
@@ -61,19 +88,23 @@ RH=(); for f in $(j runtime_headers); do RH+=("$HERE/$f"); cp "$HERE/$f" "$R/run
 H="$(j art_helper)"; if [ -n "$H" ]; then mkdir -p "$R/bin"; clang -O2 -fobjc-arc -framework AppKit -framework CoreImage "$HERE/tools/$H" -o "$R/bin/$(basename "$H" .m)"; fi   # an art step's compiled half (the player's Mac has no SDK)
 CODE="$(cat "$HERE"/tools/*.py "$HERE"/runtime/rt*.h ${RH[@]+"${RH[@]}"} "$S"/include/* "$S/game_tls.c" | shasum -a 256 | cut -d' ' -f1)"
 CFG="$R/game.json"; [ -z "${SUITE_APP:-}" ] || CFG="$R/$BIN.json"   # a suite: one per game binary (setup_ui.m game_config)
-python3 - "$GJ" "$CFG" "$CODE" "$TAG" <<'PY'
+python3 - "$GJ" "$CFG" "$CODE" "$TAG" "$ARCH" <<'PY'
 import json, sys
-c = json.load(open(sys.argv[1])); c["code"] = sys.argv[3]; c["release"] = sys.argv[4]
+c = json.load(open(sys.argv[1])); c["code"] = sys.argv[3]; c["release"] = sys.argv[4]; c["arch"] = sys.argv[5]
 for k in ("build", "out", "rt_cflags", "rt_opt", "host_cflags", "frameworks", "link_flags", "binary", "icon_label", "local_network", "release_repo", "bundle_id",
           "deps", "dylibs", "rt_includes", "host_includes", "host_main", "skip_objects", "game_objects", "runtime_headers", "extra_obj_dirs", "app_files"): c.pop(k, None)
 import os
 if os.environ.get("TEST_EXTRA_EXE_SHA"): c["exe_sha256"][os.environ["TEST_EXTRA_EXE_SHA"]] = "test copy"   # a test build only: a release never sets this
 json.dump(c, open(sys.argv[2], "w"), indent=1)
 PY
-echo "== address lists"
-LT="$(mktemp -d)"; "$HERE/.venv/bin/python" "$S/setup.py" --game "$GAME" --root "$LT" --setup "$R" --tools "$LT" --config "$CFG" --make-lists "$R/lists" | tail -1 >/dev/null; rm -rf "${LT:?}"
-ls "$R/lists" | wc -l | awk '{print "lists:", $1}'
-if [ -n "${SUITE_APP:-}" ]; then python3 "$S/check_release.py" "$A" "$GAME" "$GJ"; exit 0; fi   # make_suite.sh does the rest
+if [ -z "$NO_GAME" ]; then
+  echo "== address lists"
+  LT="$(mktemp -d)"; "$HERE/.venv/bin/python" "$S/setup.py" --game "$GAME" --root "$LT" --setup "$R" --tools "$LT" --config "$CFG" --make-lists "$R/lists" | tail -1 >/dev/null; rm -rf "${LT:?}"
+  ls "$R/lists" | wc -l | awk '{print "lists:", $1}'
+else
+  echo "== address lists (skipped: setup will run analyze.py on the player's Mac)"
+fi
+if [ -n "${SUITE_APP:-}" ]; then [ -n "$NO_GAME" ] || python3 "$S/check_release.py" "$A" "$GAME" "$GJ"; exit 0; fi   # make_suite.sh does the rest
 echo "== icon and bundle"
 I="$(mktemp -d)"; clang -fobjc-arc -framework AppKit -framework CoreImage "$S/make_art.m" -I "$S" -o "$I/mk"; "$I/mk" icon "$(j style)" "$(j icon_label)" "$I/i.png"; mkdir "$I/i.iconset"
 for n in 16 32 128 256 512; do sips -z $n $n "$I/i.png" --out "$I/i.iconset/icon_${n}x${n}.png" >/dev/null; sips -z $((n*2)) $((n*2)) "$I/i.png" --out "$I/i.iconset/icon_${n}x${n}@2x.png" >/dev/null; done
@@ -93,18 +124,18 @@ cat > "$A/Contents/Info.plist" <<PLIST
     <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.folder</string></array></dict></array>
 </dict></plist>
 PLIST
-python3 "$S/check_release.py" "$A" "$GAME" "$GJ"
+[ -n "$NO_GAME" ] || python3 "$S/check_release.py" "$A" "$GAME" "$GJ"
 codesign --force --deep -s - "$A"; codesign -v "$A"
 echo "== packaging"
 "$HERE/.venv/bin/python" -c 'import dmgbuild' 2>/dev/null || "$HERE/.venv/bin/python" -m pip install -q dmgbuild   # (python -m pip: a moved clone's pip script points at the old place)
 D="$(mktemp -d)"; sed "s/@NAME@/$NAME/g" "$S/ReadMe.txt" > "$D/Read Me First.txt"
-rm -f "${REL:?}/${SLUG:?}.dmg" "${REL:?}/${SLUG:?}.zip"
+rm -f "${REL:?}/${SLUG:?}${ASSET_SUFFIX}.dmg" "${REL:?}/${SLUG:?}${ASSET_SUFFIX}.zip"
 cat > "$D/settings.py" <<PY
 files = ["$A", "$D/Read Me First.txt"]; symlinks = {"Applications": "/Applications"}; format = "UDZO"; filesystem = "HFS+"
 badge_icon = None; icon = "$A/Contents/Resources/icon.icns"; background = "$REL/background.tiff"; show_status_bar = False; show_tab_view = False; show_toolbar = False; show_pathbar = False; show_sidebar = False
 window_rect = ((200, 120), (660, 420)); default_view = "icon-view"; icon_size = 112; text_size = 13
 icon_locations = {"$NAME.app": (170, 230), "Applications": (490, 230), "Read Me First.txt": (330, 372)}
 PY
-"$HERE/.venv/bin/dmgbuild" -s "$D/settings.py" "$NAME" "$REL/$SLUG.dmg" 2>&1 | tail -1; rm -rf "${D:?}"
-(cd "$REL"; ditto -c -k --keepParent "$NAME.app" "$SLUG.zip")
-du -sh "$A" "$REL/$SLUG.dmg" | sed "s|$REL/||"
+"$HERE/.venv/bin/dmgbuild" -s "$D/settings.py" "$NAME" "$REL/$SLUG$ASSET_SUFFIX.dmg" 2>&1 | tail -1; rm -rf "${D:?}"
+(cd "$REL"; ditto -c -k --keepParent "$NAME.app" "$SLUG$ASSET_SUFFIX.zip")
+du -sh "$A" "$REL/$SLUG$ASSET_SUFFIX.dmg" | sed "s|$REL/||"

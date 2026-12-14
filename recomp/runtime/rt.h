@@ -204,6 +204,15 @@ static inline void rt_fpcr_sync(uint32_t fcw)
         __asm__ volatile("" ::: "memory");
         rt_host_rc = rc;
     }
+#elif defined(__x86_64__)
+    uint32_t rc = (fcw >> 10) & 3;
+    if (__builtin_expect(rc != rt_host_rc, 0)) {
+        uint32_t mxcsr;
+        __asm__ volatile("stmxcsr %0" : "=m"(mxcsr) :: "memory");
+        mxcsr = (mxcsr & ~(3u << 13)) | (rc << 13);                              /* x87 nearest/down/up/zero == SSE MXCSR bits 13-14 */
+        __asm__ volatile("ldmxcsr %0" :: "m"(mxcsr) : "memory");
+        rt_host_rc = rc;
+    }
 #else
     (void)fcw;
 #endif

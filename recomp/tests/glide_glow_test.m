@@ -23,14 +23,16 @@ static void scene(DSRRenderer *r){
 static uint32_t *capture(DSRRenderer *r,id<MTLDevice> dev){
     uint32_t pr=1;exec(r,DSR_PRESENT,&pr,4);
     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
-    d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;d.storageMode=MTLStorageModeShared;
+    d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;d.storageMode=dev.hasUnifiedMemory?MTLStorageModeShared:MTLStorageModeManaged;
     id<MTLTexture> t=[dev newTextureWithDescriptor:d];
-    dsr_renderer_present_to(r,t);dsr_renderer_flush(r,1);
+    id<MTLCommandBuffer> cb=dsr_renderer_present_to(r,t);
+    if(cb&&!dev.hasUnifiedMemory){id<MTLBlitCommandEncoder> bl=[cb blitCommandEncoder];[bl synchronizeResource:t];[bl endEncoding];}
+    dsr_renderer_flush(r,1);
     uint32_t *pixels=malloc(W*H*4);[t getBytes:pixels bytesPerRow:W*4 fromRegion:MTLRegionMake2D(0,0,W,H) mipmapLevel:0];return pixels;
 }
 static int channel(uint32_t c,int k){return(c>>(8*k))&255;}
 int main(void){@autoreleasepool{
-    id<MTLDevice> dev=MTLCreateSystemDefaultDevice();assert(dev);
+    id<MTLDevice> dev=MTLCreateSystemDefaultDevice();if(!dev){printf("SKIP: no Metal device\n");return 0;}
     int totals[2]={0};
     for(int scale=1;scale<=2;scale++){
         setenv("DSR_RENDER_SCALE",scale==1?"1":"2",1);setenv("DSR_FILTER","pixel",1);

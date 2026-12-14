@@ -145,22 +145,30 @@ __thread uint32_t rt_host_rc;                  /* the x87 rounding control this 
 #define NEAR_BEGIN uint64_t fpcr0 = __builtin_arm_rsr64("fpcr"); int dir = (fpcr0 >> 22) & 3; \
     if (dir) __builtin_arm_wsr64("fpcr", fpcr0 & ~(3ull << 22));
 #define NEAR_END   if (dir) __builtin_arm_wsr64("fpcr", fpcr0);
+#define FP_BARRIER(x) __asm__ volatile("" : "+w"(x))
+#elif defined(__x86_64__)
+#define NEAR_BEGIN uint32_t mxcsr0; __asm__ volatile("stmxcsr %0" : "=m"(mxcsr0) :: "memory"); \
+    int dir = (mxcsr0 >> 13) & 3; \
+    if (dir) { uint32_t _mxcsr_near = mxcsr0 & ~(3u << 13); __asm__ volatile("ldmxcsr %0" :: "m"(_mxcsr_near) : "memory"); }
+#define NEAR_END   if (dir) __asm__ volatile("ldmxcsr %0" :: "m"(mxcsr0) : "memory");
+#define FP_BARRIER(x) __asm__ volatile("" : "+x"(x))
 #else
 #define NEAR_BEGIN
 #define NEAR_END
+#define FP_BARRIER(x) __asm__ volatile("" : "+g"(x))
 #endif
 double rt_x87_1(int op, double x)
 {
-    NEAR_BEGIN __asm__ volatile("" : "+w"(x));
+    NEAR_BEGIN FP_BARRIER(x);
     double r = op == 0 ? expm1(x * 0.693147180559945309417) : op == 1 ? tan(x) : op == 2 ? sin(x) : cos(x);
-    __asm__ volatile("" : "+w"(r)); NEAR_END
+    FP_BARRIER(r); NEAR_END
     return r;
 }
 double rt_x87_2(int op, double y, double x)
 {
-    NEAR_BEGIN __asm__ volatile("" : "+w"(x), "+w"(y));
+    NEAR_BEGIN FP_BARRIER(x); FP_BARRIER(y);
     double r = op == 0 ? y * log2(x) : op == 1 ? atan2(y, x) : y * log2(x + 1.0);
-    __asm__ volatile("" : "+w"(r)); NEAR_END
+    FP_BARRIER(r); NEAR_END
     return r;
 }
 double rt_f80_load(const uint8_t *M, uint32_t a)

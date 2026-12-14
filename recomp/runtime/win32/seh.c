@@ -103,10 +103,12 @@ static struct sigaction old_segv, old_bus;
 static int lifted_code(void *p)
 {
     static _Atomic uintptr_t cache[4096];
-    uintptr_t a = (uintptr_t)p, k = (a >> 2) & 4095, e = atomic_load_explicit(&cache[k], memory_order_relaxed);
-    if (e && (e & ~(uintptr_t)3) == a) return (int)(e & 1);
+    uintptr_t a = (uintptr_t)p;
+    uintptr_t k = (a ^ (a >> 12)) & 4095, e = atomic_load_explicit(&cache[k], memory_order_relaxed);
+    const uintptr_t VALID = (uintptr_t)1 << 63, OURS = (uintptr_t)1 << 62, MASK = ~(VALID | OURS);
+    if ((e & VALID) && (e & MASK) == a) return (e & OURS) != 0;
     Dl_info d; int ours = dladdr(p, &d) && d.dli_sname && (!strncmp(d.dli_sname, "f_", 2) || !strncmp(d.dli_sname, "b_", 2));
-    if (!(a & 3)) atomic_store_explicit(&cache[k], a | (uintptr_t)ours, memory_order_relaxed);   /* arm64 instructions: 4-byte aligned */
+    if (!(a & (VALID | OURS))) atomic_store_explicit(&cache[k], a | VALID | (ours ? OURS : 0), memory_order_relaxed);
     return ours;
 }
 static void on_fault(int sig, siginfo_t *si, void *uc)
@@ -117,12 +119,25 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
     if (c && w32_exiting_elsewhere()) _exit((int)w32_exit_code);
     if (c && G_MEM && a >= G_MEM && a < G_MEM + (1ull << 32)) {
         uint32_t ga = (uint32_t)(a - G_MEM);
-        struct __darwin_ucontext *u = uc; uint32_t esr = (uint32_t)u->uc_mcontext->__es.__esr;
+        struct __darwin_ucontext *u = uc;
+#if defined(__aarch64__)
+        uint32_t esr = (uint32_t)u->uc_mcontext->__es.__esr;
         uint32_t write = (esr >> 6) & 1;                                         /* data abort: WnR */
+        void *pc = (void *)u->uc_mcontext->__ss.__pc, *lr = (void *)u->uc_mcontext->__ss.__lr;
+#elif defined(__x86_64__)
+        uint32_t err = (uint32_t)u->uc_mcontext->__es.__err;
+        uint32_t write = (err >> 1) & 1;                                         /* x86 #PF error code: bit 1 = W/R */
+        void *pc = (void *)u->uc_mcontext->__ss.__rip, *lr = 0;
+        uintptr_t rsp = (uintptr_t)u->uc_mcontext->__ss.__rsp, rbp = (uintptr_t)u->uc_mcontext->__ss.__rbp;
+        if (rbp >= rsp && rbp - rsp < 0x10000 && !(rbp & 7)) lr = ((void *const *)rbp)[1];
+        if ((!lr || !lifted_code(lr)) && rsp && !(rsp & 7)) lr = *(void *const *)rsp;
+#else
+#error "unsupported architecture for SEH signal handler"
+#endif
         uint32_t info[2] = {write, ga};
         {   /* only faults raised by recompiled game code are the game's; anything else is a runtime bug */
-            Dl_info di = {0}; void *pc = (void *)u->uc_mcontext->__ss.__pc, *lr = (void *)u->uc_mcontext->__ss.__lr;
-            int ours = lifted_code(pc) || lifted_code(lr);                      /* lr: memmove/memset called by recompiled code (rep movs/stos) */
+            Dl_info di = {0};
+            int ours = lifted_code(pc) || (lr && lifted_code(lr));               /* lr: memmove/memset called by recompiled code (rep movs/stos) */
             /* a Windows function the runtime implements reading a game buffer that lies in a reserved archive view
              * (D3DX loading a texture straight from the archive): on Windows that fault reaches the game's exception
              * filter too, which fills the page */
@@ -137,7 +152,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
             }
         }
         if (getenv("W32_SEHLOG")) {                    /* which recompiled function faulted (f_<guest address>) */
-            Dl_info di; void *pc = (void *)u->uc_mcontext->__ss.__pc;
+            Dl_info di;
             fprintf(stderr, "recomp: fault %s %08x in %s+%#lx host pc %p (thread %x)\n", write ? "write" : "read", ga,
                     dladdr(pc, &di) && di.dli_sname ? di.dli_sname : "?", dladdr(pc, &di) ? (long)((char *)pc - (char *)di.dli_saddr) : 0L, pc, w32_tid(c));
             /* the guest stack's likely return addresses (the game image's code), from the last spilled esp */
@@ -149,6 +164,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
             fputc('\n', stderr);
         }
         if (w32_dispatch(c, EXCEPTION_ACCESS_VIOLATION, 0, 0, 2, info)) {
+#if defined(__aarch64__)
             /* The host page (16 KB) is now accessible as a whole, so the game will never fault on the other guest pages
              * (4 KB) in it: deliver those faults now, as touches would have, so its handler fills them too. */
             extern int vm_page_state(uint32_t);
@@ -157,6 +173,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
                 uint32_t ni[2] = {0, p};
                 w32_dispatch(c, EXCEPTION_ACCESS_VIOLATION, 0, 0, 2, ni);
             }
+#endif
             return;                                                             /* retry the access */
         }
         fprintf(stderr, "recomp: unhandled access violation (%s %08x) in thread %x\n", write ? "write to" : "read of", ga, w32_tid(c));

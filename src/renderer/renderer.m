@@ -54,7 +54,7 @@ struct DSRRenderer {
     uint64_t ppso_k[512]; id<MTLRenderPipelineState> ppso_v[512]; int ppso_n;
     id<MTLBuffer> attr_defaults; id<MTLTexture> dummy_cube, dummy_3d;
     uint32_t presented;
-    id<MTLBuffer> rb_buf; volatile uint32_t *rb_done;
+    id<MTLBuffer> rb_buf; void *rb_area; int rb_copy; volatile uint32_t *rb_done;
     double present_ts;
     id<MTLRenderPipelineState> graph_pso; const float *g_a, *g_b; int g_ha, g_hb, g_on;
 };
@@ -120,7 +120,7 @@ DSRRenderer *dsr_renderer_create(id<MTLDevice> dev)
         r->present_pso = [dev newRenderPipelineStateWithDescriptor:d error:&err];
         if (!r->present_pso) { fprintf(stderr, "present pipeline: %s\n", err.localizedDescription.UTF8String); exit(1); }
         MTLTextureDescriptor *g = [MTLTextureDescriptor new]; g.textureType = MTLTextureType1D; g.pixelFormat = MTLPixelFormatRGBA16Unorm; g.width = 256;
-        g.storageMode = MTLStorageModeShared; r->gamma_lut = [dev newTextureWithDescriptor:g];
+        g.storageMode = dev.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged; r->gamma_lut = [dev newTextureWithDescriptor:g];
         for (int k = 0; k < 256; k++) r->gamma[0][k] = r->gamma[1][k] = r->gamma[2][k] = k * 0x101;
         r->gamma_dirty = 1; }
     {   MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new]; sd.sAddressMode = sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
@@ -782,7 +782,7 @@ id<MTLCommandBuffer> dsr_renderer_present_to(DSRRenderer *r, id<MTLTexture> dst)
         int i = r->fl_i++ & 3;
         if (!r->fl_probe[i]) {
             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:32 height:32 mipmapped:NO];
-            d.usage = MTLTextureUsageRenderTarget; d.storageMode = MTLStorageModeShared; r->fl_probe[i] = [r->dev newTextureWithDescriptor:d];
+            d.usage = MTLTextureUsageRenderTarget; d.storageMode = r->dev.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged; r->fl_probe[i] = [r->dev newTextureWithDescriptor:d];
         }
         MTLRenderPassDescriptor *pp = [MTLRenderPassDescriptor renderPassDescriptor];
         pp.colorAttachments[0].texture = r->fl_probe[i]; pp.colorAttachments[0].loadAction = MTLLoadActionDontCare; pp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -816,6 +816,11 @@ id<MTLCommandBuffer> dsr_renderer_present_to(DSRRenderer *r, id<MTLTexture> dst)
             el += a * (lum - el); ew += a * (wf - ew); for (int c = 0; c < 3; c++) ec[c] += a * (m[c] - ec[c]);
         }];
         [e endEncoding]; e = nil;
+        if (!r->dev.hasUnifiedMemory) {
+            id<MTLBlitCommandEncoder> sb = [r->cb blitCommandEncoder];
+            [sb synchronizeResource:probe];
+            [sb endEncoding];
+        }
     }
     if (r->g_on && !r->fl_on) {   // frame-time graph, bottom-left: 240 columns, 0..40 ms
         if (!r->graph_pso) {
@@ -841,7 +846,13 @@ id<MTLCommandBuffer> dsr_renderer_present_to(DSRRenderer *r, id<MTLTexture> dst)
 }
 void dsr_renderer_set_readback(DSRRenderer *r, void *area, size_t size, volatile uint32_t *done)
 {
-    r->rb_buf = [r->dev newBufferWithBytesNoCopy:area length:size options:MTLResourceStorageModeShared deallocator:nil]; r->rb_done = done;
+    r->rb_area = area; r->rb_copy = 0;
+    r->rb_buf = [r->dev newBufferWithBytesNoCopy:area length:size options:MTLResourceStorageModeShared deallocator:nil];
+    if (!r->rb_buf && area && size) {
+        r->rb_buf = [r->dev newBufferWithLength:size options:MTLResourceStorageModeShared];
+        r->rb_copy = 1;
+    }
+    r->rb_done = done;
 }
 static void readback(DSRRenderer *r, const uint32_t *p)
 {
@@ -855,6 +866,7 @@ static void readback(DSRRenderer *r, const uint32_t *p)
         [blit_enc(r) copyFromTexture:g->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
                              toBuffer:r->rb_buf destinationOffset:0 destinationBytesPerRow:w * 4 destinationBytesPerImage:w * h * 4];
         dsr_renderer_flush(r, 1);
+        if (r->rb_copy && r->rb_area) memcpy(r->rb_area, r->rb_buf.contents, (size_t)w * h * 4);
         if (r->rb_done) __atomic_store_n(r->rb_done, p[5], __ATOMIC_RELEASE);
         return;
     }
@@ -862,7 +874,9 @@ static void readback(DSRRenderer *r, const uint32_t *p)
         if (r->enc) { [r->enc endEncoding]; r->enc = nil; }
         [blit_enc(r) copyFromTexture:s->tex sourceSlice:s->slice sourceLevel:s->level sourceOrigin:MTLOriginMake(x, y, 0) sourceSize:MTLSizeMake(w, h, 1)
                              toBuffer:r->rb_buf destinationOffset:0 destinationBytesPerRow:w * 4 destinationBytesPerImage:w * h * 4];
-        dsr_renderer_flush(r, 1); ok = 1;
+        dsr_renderer_flush(r, 1);
+        if (r->rb_copy && r->rb_area) memcpy(r->rb_area, r->rb_buf.contents, (size_t)w * h * 4);
+        ok = 1;
     }
     if (r->rb_done) __atomic_store_n(r->rb_done, ok ? p[5] : p[5] | 0x80000000u, __ATOMIC_RELEASE);   /* high bit: not done */
 }

@@ -64,7 +64,7 @@ fi
 [ -n "$GAME" ] || { echo "usage: install.sh --game-dir <Diablo II folder> (the folder with Game.exe and the .mpq archives)"; exit 1; }
 GAME="$(cd "$GAME" && pwd)"
 for tool in clang python3; do command -v $tool >/dev/null || { echo "$tool is missing: install the Xcode command line tools (xcode-select --install)"; exit 1; }; done
-[ "$(uname -m)" = arm64 ] || { echo "the native build is for Apple Silicon Macs"; exit 1; }
+case "$(uname -m)" in arm64|x86_64) ;; *) echo "the native build is for Apple Silicon or Intel (x86_64) Macs"; exit 1;; esac
 EXE="$GAME/Game.exe"
 [ -f "$EXE" ] || { echo "no Game.exe in $GAME"; exit 1; }
 [ "$(shasum -a 256 "$EXE" | cut -d' ' -f1)" = "$D2_SHA" ] || { echo "$EXE is not Diablo II 1.14d (update the game to 1.14d first: Blizzard's last classic patch)"; exit 1; }

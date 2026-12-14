@@ -9,7 +9,11 @@ static Region *R; static int nR, capR;
 static pthread_mutex_t vm_lock = PTHREAD_MUTEX_INITIALIZER;
 
 extern int w32_protect_memory;
+#if defined(__aarch64__)
 #define HP 0x4000u                                   /* host page (arm64 macOS); guest pages are 4 KB */
+#else
+#define HP 0x1000u                                   /* host page (x86_64 macOS): 4 KB, matching guest pages */
+#endif
 static void zero_range(uint32_t a, uint32_t n)
 {
     if (!n) return;

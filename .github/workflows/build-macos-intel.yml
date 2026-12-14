@@ -1,0 +1,184 @@
+name: Build macOS Intel (x86_64)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*', 'intel-*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to stamp into the app bundle'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-intel:
+    runs-on: macos-15-intel
+    env:
+      RELEASE_ARCH: x86_64
+      TOOLKIT_ARCH: x86_64
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      TOOLKIT_CACHE: ${{ runner.temp }}/toolkit-cache
+      RELEASE_BUILD_DIR: ${{ runner.temp }}/d2-release
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show build environment
+        run: |
+          uname -a
+          sw_vers
+          clang --version
+          python3 --version
+
+      - name: Verify x86_64 ABI headers and MXCSR rounding helpers
+        run: |
+          cat <<'EOF' > "$RUNNER_TEMP/abi_check.c"
+          #include <assert.h>
+          #include <fenv.h>
+          #include <math.h>
+          #include <setjmp.h>
+          #include <stdio.h>
+          #include "rt.h"
+
+          const struct rt_fn { uint32_t addr; GuestFn fn; } rt_fntab[1] = {{0, 0}};
+          const unsigned rt_fntab_n = 0;
+          const struct rt_imp { uint32_t iat; const char *name; } rt_imptab[1] = {{0, 0}};
+          const unsigned rt_imptab_n = 0;
+          const struct rt_image { const char *name; uint32_t base, imp_first, imp_count; } rt_images[1] = {{"", 0, 0, 0}};
+          const unsigned rt_images_n = 0;
+
+          static uint32_t get_mxcsr_rc(void) {
+            uint32_t m;
+            __asm__ volatile("stmxcsr %0" : "=m"(m));
+            return (m >> 13) & 3;
+          }
+
+          int main(void) {
+            assert(sizeof(jmp_buf) == 37 * sizeof(int));
+            assert(FE_TONEAREST == 0x0000);
+            assert(FE_DOWNWARD == 0x0400);
+            assert(FE_UPWARD == 0x0800);
+            assert(FE_TOWARDZERO == 0x0C00);
+
+            rt_fpcr_sync(0x0c00); /* toward zero */
+            assert(get_mxcsr_rc() == 3);
+            double s = rt_x87_1(2, 1.0);
+            assert(fabs(s - sin(1.0)) < 1e-12);
+            assert(get_mxcsr_rc() == 3);
+
+            rt_fpcr_sync(0x0400); /* downward */
+            assert(get_mxcsr_rc() == 1);
+            volatile double neg = -1.0, eps = -1e-17;
+            assert((neg + eps) < -1.0);
+
+            rt_fpcr_sync(0x0800); /* upward */
+            assert(get_mxcsr_rc() == 2);
+            volatile double pos = 1.0, peps = 1e-17;
+            assert((pos + peps) > 1.0);
+
+            rt_fpcr_sync(0x0000); /* nearest */
+            assert(get_mxcsr_rc() == 0);
+            assert((pos + peps) == 1.0);
+
+            puts("ok: x86_64 ABI headers and MXCSR rounding verified");
+            return 0;
+          }
+          EOF
+          clang -arch x86_64 -O2 -I recomp/runtime "$RUNNER_TEMP/abi_check.c" recomp/runtime/rt.c -lm -o "$RUNNER_TEMP/abi_check"
+          "$RUNNER_TEMP/abi_check"
+
+      - name: Run unit test suite (x86_64)
+        run: |
+          chmod +x recomp/tests/run_tests.sh
+          recomp/tests/run_tests.sh
+
+      - name: Cache x86_64 toolkit downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/toolkit-cache
+          key: toolkit-x86_64-llvm19.1.7-py3.12.16-20261211
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="intel-${GITHUB_SHA::7}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build drag-and-drop Diablo II.app and DMG for Mac Intel
+        env:
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          chmod +x install.sh recomp/build.sh recomp/setup/make_toolkit.sh recomp/setup/make_release.sh recomp/setup/update.sh
+          recomp/setup/make_release.sh --no-game "${{ steps.meta.outputs.tag }}"
+
+      - name: Verify app binary and bundled x86_64 setup toolkit
+        run: |
+          REL="$RELEASE_BUILD_DIR/release"
+          APP="$REL/Diablo II.app"
+          BIN="$APP/Contents/MacOS/Diablo II"
+          file "$BIN"
+          file "$BIN" | grep -q "x86_64"
+          otool -L "$BIN"
+          test -f "$REL/Diablo-II-intel.dmg"
+          test -f "$REL/Diablo-II-intel.zip"
+
+          # Smoke-test the bundled compiler, linker, standalone headers, and Python + Capstone
+          SMOKE="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE"' EXIT
+          tar -xf "$APP/Contents/Resources/setup/toolkit.tar.xz" -C "$SMOKE"
+          "$SMOKE/python/bin/python3" -c "import capstone; print('capstone', capstone.__version__)"
+
+          cat <<'EOF' > "$SMOKE/lifted_smoke.c"
+          #include "rt.h"
+          void f_00401000(Ctx *c) {
+            REGS;
+            rt_fcw_set(c, 0x0c00);
+            eax += 1;
+            SPILL;
+          }
+          EOF
+          "$SMOKE/llvm/bin/clang" --target=x86_64-apple-macos13 -nostdlibinc \
+            -isystem "$APP/Contents/Resources/setup/include" \
+            -c -O2 -ffp-contract=off -fno-strict-aliasing \
+            -I "$APP/Contents/Resources/setup/runtime" \
+            -o "$SMOKE/lifted_smoke.o" "$SMOKE/lifted_smoke.c"
+          "$SMOKE/llvm/bin/clang" --target=x86_64-apple-macos13 -nostdlibinc \
+            -isystem "$APP/Contents/Resources/setup/include" \
+            -c -O2 -ffp-contract=off -fno-strict-aliasing \
+            -I "$APP/Contents/Resources/setup/runtime" \
+            -o "$SMOKE/game_tls.o" "$APP/Contents/Resources/setup/game_tls.c"
+          "$SMOKE/llvm/bin/ld64.lld" -dylib -arch x86_64 -platform_version macos 13.0 13.0 \
+            -undefined dynamic_lookup -install_name @rpath/libgame.dylib \
+            -o "$SMOKE/libgame.dylib" "$SMOKE/lifted_smoke.o" "$SMOKE/game_tls.o"
+          file "$SMOKE/libgame.dylib" | grep -q "x86_64"
+          echo "ok: bundled x86_64 setup toolkit verified end-to-end"
+
+      - name: Upload Intel Mac build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: diablo-2-macos-intel-${{ steps.meta.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/d2-release/release/Diablo-II-intel.dmg
+            ${{ runner.temp }}/d2-release/release/Diablo-II-intel.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ runner.temp }}/d2-release/release/Diablo-II-intel.dmg
+            ${{ runner.temp }}/d2-release/release/Diablo-II-intel.zip

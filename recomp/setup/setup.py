@@ -12,7 +12,7 @@ per accepted executable, the step that takes it off the copy here, from the play
 protection.
 """
 import argparse
-import functools, concurrent.futures, hashlib, json, os, shutil, signal, subprocess, sys, threading, time
+import functools, concurrent.futures, hashlib, json, os, platform, shutil, signal, subprocess, sys, threading, time
 
 
 def say(**msg):
@@ -167,6 +167,7 @@ class Run:
         self.setup = a.setup
         self.root = a.root
         self.cfg = json.load(open(a.config or os.path.join(a.setup, "game.json")))
+        self.arch = self.cfg.get("arch") or ("x86_64" if platform.machine() == "x86_64" else "arm64")
         self.work = os.path.join(a.root, ".setup", "work")
         self.out = os.path.join(self.work, "out")
         self.py = sys.executable
@@ -297,7 +298,7 @@ class Run:
         obj = os.path.join(self.objdir, os.path.basename(src)[:-2] + ".o")
         if os.path.exists(obj) and os.path.getsize(obj) > 0:
             return
-        cmd = [os.path.join(self.llvm, "clang"), "--target=arm64-apple-macos13", "-nostdlibinc",
+        cmd = [os.path.join(self.llvm, "clang"), f"--target={self.arch}-apple-macos13", "-nostdlibinc",
                "-isystem", os.path.join(self.setup, "include"), "-c", "-O2", "-ffp-contract=off", "-fno-strict-aliasing",
                *self.cfg.get("cc_args", []), "-I", os.path.join(self.setup, "runtime"), "-I", self.out, "-o", obj + ".tmp", src]
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -336,7 +337,7 @@ class Run:
         with open(lst, "w") as f:
             f.write("\n".join(objs))
         target = os.path.join(out, "libgame.dylib")
-        cmd = [os.path.join(self.llvm, "ld64.lld"), "-dylib", "-arch", "arm64", "-platform_version", "macos", "13.0", "13.0",
+        cmd = [os.path.join(self.llvm, "ld64.lld"), "-dylib", "-arch", self.arch, "-platform_version", "macos", "13.0", "13.0",
                "-undefined", "dynamic_lookup", "-install_name", "@rpath/libgame.dylib", "-o", target + ".tmp", "-filelist", lst]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
