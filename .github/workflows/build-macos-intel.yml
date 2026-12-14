@@ -23,8 +23,6 @@ jobs:
       RELEASE_ARCH: x86_64
       TOOLKIT_ARCH: x86_64
       MACOSX_DEPLOYMENT_TARGET: '13.0'
-      TOOLKIT_CACHE: ${{ runner.temp }}/toolkit-cache
-      RELEASE_BUILD_DIR: ${{ runner.temp }}/d2-release
 
     steps:
       - name: Checkout repository
@@ -120,11 +118,15 @@ jobs:
       - name: Build drag-and-drop Diablo II.app and DMG for Mac Intel
         env:
           RELEASE_REPO: ${{ github.repository }}
+          TOOLKIT_CACHE: ${{ runner.temp }}/toolkit-cache
+          RELEASE_BUILD_DIR: ${{ runner.temp }}/d2-release
         run: |
           chmod +x install.sh recomp/build.sh recomp/setup/make_toolkit.sh recomp/setup/make_release.sh recomp/setup/update.sh
           recomp/setup/make_release.sh --no-game "${{ steps.meta.outputs.tag }}"
 
       - name: Verify app binary and bundled x86_64 setup toolkit
+        env:
+          RELEASE_BUILD_DIR: ${{ runner.temp }}/d2-release
         run: |
           REL="$RELEASE_BUILD_DIR/release"
           APP="$REL/Diablo II.app"
