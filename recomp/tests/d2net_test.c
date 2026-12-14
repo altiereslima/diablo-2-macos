@@ -8,6 +8,9 @@ void portmap_open_ports(const uint16_t *ports, const int *tcp, int n) { (void)po
 void portmap_close(void) {}
 void portmap_cleanup(void) {}
 uint32_t portmap_public_ip(void) { return 0; }
+int relay_on(void) { return 0; }
+int relay_joining(void) { return 0; }
+const char *relay_room(void) { return 0; }
 int d2net_host_info(char *name, int cap, int *cls, int *level, int *difficulty, int *players)
 { snprintf(name, (size_t)cap, "Tester"); *cls = 3; *level = 42; *difficulty = 1; *players = 2; return 1; }
 static int fails;
