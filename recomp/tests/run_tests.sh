@@ -39,7 +39,9 @@ clang $SAN -I "$RECOMP/runtime" -I "$RECOMP/runtime/win32" "$HERE/d2net_test.c" 
 clang -O1 -g -I "$RECOMP/runtime/win32" "$HERE/p2p_dht_test.c" "$RECOMP/runtime/win32/p2p_dht.c" -lpthread -o "$T/p2p_dht_test" && "$T/p2p_dht_test" || FAIL=1
 clang $SAN -I "$RECOMP/runtime/win32" "$HERE/p2p_dht_fuzz.c" -lpthread -o "$T/p2p_dht_fuzz" && "$T/p2p_dht_fuzz" 500000 || FAIL=1
 step "launcher"
-clang -fobjc-arc -framework AppKit -framework Metal -framework QuartzCore -framework GameController -framework ImageIO -lz "$HERE/launcher_test.m" -o "$T/launcher_test" && "$T/launcher_test" || FAIL=1
+clang -fobjc-arc -framework AppKit -framework Metal -framework QuartzCore -framework GameController -framework CoreText -framework ImageIO -lz "$HERE/launcher_test.m" -o "$T/launcher_test" && DS_LAUNCHER_ASSETS="$ROOT/assets/launcher" "$T/launcher_test" || FAIL=1
+step "crash log"
+clang -fobjc-arc -framework AppKit "$HERE/crash_log_test.m" -o "$T/crash_log_test" && "$T/crash_log_test" || FAIL=1
 if [ $# -ge 1 ]; then
   step "game (a few minutes; the game runs in the background)"
   python3 "$HERE/game_test.py" --game "$1" --work "$T/game" || FAIL=1

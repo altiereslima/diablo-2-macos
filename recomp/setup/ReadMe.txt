@@ -1,12 +1,13 @@
-@NAME@ for Mac (Apple Silicon)
+@NAME@ para Mac (Intel e Apple Silicon — Edição PT-BR)
 
-1. Drag @NAME@ to Applications.
+1. Arraste @NAME@ para a pasta Aplicativos (Applications).
 
-2. Open it. The first time, macOS will stop it, because this app isn't signed with a paid Apple developer certificate.
-   Click Done, then open System Settings > Privacy & Security, scroll down, and click Open Anyway next to @NAME@.
-   You only have to do this once.
+2. Abra o aplicativo. Na primeira vez, o macOS pode bloquear a abertura porque este app não é assinado com certificado pago da Apple.
+   Clique em OK, abra Ajustes do Sistema > Privacidade e Segurança, role até o final e clique em "Abrir Mesmo Assim" ao lado de @NAME@.
+   Você só precisa fazer isso uma vez.
 
-3. Drop your own copy of the game folder onto the app's window or its icon. The app checks it, builds the game for your
-   Mac, and starts it. This takes a few minutes, and only happens once.
+3. Solte a pasta da sua cópia do Diablo II 1.14d (com Lord of Destruction) sobre a janela ou o ícone do app.
+   O aplicativo verifica os arquivos, compila o jogo nativamente para o seu Mac e abre o launcher já configurado em Português (Brasil), Widescreen, 60 fps e suporte a controle.
+   Isso leva cerca de 2 minutos e acontece apenas na primeira vez.
 
-The app doesn't include the game. You need your own copy. Your files aren't changed.
+Este aplicativo não inclui os arquivos comerciais da Blizzard. Você precisa da sua própria cópia do jogo. Seus arquivos originais não são alterados.

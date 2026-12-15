@@ -80,7 +80,13 @@ static int host_path(const char *win, char *out, size_t cap, int mode, const cha
         return 0;
     }
     char base[2048] = {0};
-    if (!*overlay) { resolve(w32_game_dir, parts, 2, np, out, cap); return 0; }
+    if (!*overlay) {
+        if (*layer && !mode) {
+            char ly[2048]; resolve(layer, parts, 2, np, ly, sizeof ly);
+            if (exists(ly)) { snprintf(out, cap, "%s", ly); return 0; }
+        }
+        resolve(w32_game_dir, parts, 2, np, out, cap); return 0;
+    }
     char ov[2048]; resolve(overlay, parts, 2, np, ov, sizeof ov);
     if (exists(ov)) { snprintf(out, cap, "%s", ov); return 0; }
     if (*layer) {                       /* the expansion layer: read where it has the file */

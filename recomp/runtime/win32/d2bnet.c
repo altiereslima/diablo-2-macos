@@ -92,7 +92,10 @@ int d2bnet_string(Ctx *c)
     static int init; static uint32_t lab[2]; uint16_t id = (uint16_t)c->ecx;
     if (!on()) return 0;
     if (!init) {
-        const char *dflt = lan() ? "LAN GAMES" : "ONLINE GAMES";
+        const char *lang = getenv("D2_LANG");
+        int ptbr = lang && !strcmp(lang, "pt-br");
+        const char *dflt = ptbr ? (lan() ? "JOGOS EM REDE" : "JOGOS ONLINE")
+                                : (lan() ? "LAN GAMES" : "ONLINE GAMES");
         init = 1; const char *v[2] = {getenv("D2_BNET_LABEL") ?: dflt, getenv("D2_OPENBNET_LABEL") ?: dflt};
         for (int k = 0; k < 2; k++) if (v[k] && *v[k]) {
             size_t n = strlen(v[k]); if (n > 60) n = 60;

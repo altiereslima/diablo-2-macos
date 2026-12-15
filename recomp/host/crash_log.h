@@ -6,16 +6,16 @@
 #import <AppKit/AppKit.h>
 
 #define CRASHLOG_KEY @"crashLog"
-#define CRASHLOG_TOGGLE @"Keep a crash log"
-#define CRASHLOG_CAPTION @"If the game stops unexpectedly, a short log is saved and shown to you, with a button to send it as a report. " \
-    "It holds the game and its version, the error and where it stopped, your macOS version and Mac model. Nothing personal is " \
-    "collected: no name, no files, no game media. Nothing is sent unless you press Send report."
+#define CRASHLOG_TOGGLE @"Manter registro de erros"
+#define CRASHLOG_CAPTION @"Se o jogo fechar inesperadamente, um relatório curto é salvo e exibido com a opção de enviá-lo. " \
+    "Ele contém apenas a versão do jogo, o erro, onde parou, a versão do macOS e o modelo do Mac. Nenhum dado pessoal é " \
+    "coletado: sem nome, sem arquivos, sem mídia do jogo. Nada é enviado sem você clicar em Enviar relatório."
 
 /* The launcher's row: two choices, the first (on) the default. */
 static inline NSArray<NSDictionary *> *crashlog_choices(void)
 {
-    return @[@{@"value": @"on", @"label": CRASHLOG_TOGGLE, @"note": @"Nothing personal; sent only if you press Send report"},
-             @{@"value": @"off", @"label": @"Off", @"note": @"No log is kept or shown"}];
+    return @[@{@"value": @"on", @"label": @"Ativado", @"note": @"Sem dados pessoais · enviado somente se você escolher"},
+             @{@"value": @"off", @"label": @"Desativado", @"note": @"Nenhum registro de erro será salvo"}];
 }
 static inline BOOL crashlog_pref_on(NSDictionary *saved)
 {
@@ -29,10 +29,10 @@ static inline BOOL crashlog_pref_on(NSDictionary *saved)
  * the choice (also when it didn't change). */
 static inline void crashlog_sheet(NSWindow *window, BOOL on, void (^done)(BOOL on))
 {
-    NSAlert *a = [NSAlert new]; a.messageText = @"Crash Log"; a.informativeText = CRASHLOG_CAPTION;
+    NSAlert *a = [NSAlert new]; a.messageText = @"Registro de Erros"; a.informativeText = CRASHLOG_CAPTION;
     a.showsSuppressionButton = YES; a.suppressionButton.title = CRASHLOG_TOGGLE;
     a.suppressionButton.state = on ? NSControlStateValueOn : NSControlStateValueOff;
-    [a addButtonWithTitle:@"Done"];
+    [a addButtonWithTitle:@"Concluir"];
     void (^finish)(NSModalResponse) = ^(NSModalResponse r) { (void)r; done(a.suppressionButton.state == NSControlStateValueOn); };
     if (window.visible) [a beginSheetModalForWindow:window completionHandler:finish]; else finish([a runModal]);
 }

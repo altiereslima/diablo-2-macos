@@ -4,6 +4,45 @@
 // scene drawn here. Nothing from the games is in the app: their logos and backdrops only exist once the player's files do.
 #import <Cocoa/Cocoa.h>
 #import <CoreImage/CoreImage.h>
+#import <CoreText/CoreText.h>
+
+static BOOL th_cinzel_loaded;
+static void th_register_cinzel(void)
+{
+    if (th_cinzel_loaded) return;
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    const char *env = getenv("DS_LAUNCHER_ASSETS");
+    if (env && *env) [dirs addObject:@(env)];
+    if (NSBundle.mainBundle.resourcePath.length)
+        [dirs addObject:[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"launcher"]];
+    [dirs addObject:[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/launcher"]];
+    for (NSString *d in dirs) {
+        NSString *p = [d stringByAppendingPathComponent:@"Cinzel.ttf"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:p]) {
+            CTFontManagerRegisterFontsForURL((__bridge CFURLRef)[NSURL fileURLWithPath:p], kCTFontManagerScopeProcess, NULL);
+            th_cinzel_loaded = YES;
+            return;
+        }
+    }
+}
+
+static NSImage *th_launcher_asset(NSString *name)
+{
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    const char *env = getenv("DS_LAUNCHER_ASSETS");
+    if (env && *env) [dirs addObject:@(env)];
+    if (NSBundle.mainBundle.resourcePath.length)
+        [dirs addObject:[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"launcher"]];
+    [dirs addObject:[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/launcher"]];
+    for (NSString *d in dirs) {
+        NSString *p = [d stringByAppendingPathComponent:name];
+        if ([NSFileManager.defaultManager fileExistsAtPath:p]) {
+            NSImage *im = [[NSImage alloc] initWithContentsOfFile:p];
+            if (im.isValid && im.size.width > 16) return im;
+        }
+    }
+    return nil;
+}
 
 typedef NS_ENUM(int, ThStyle) { ThStone, ThIron, ThBronze, ThTactical };
 
@@ -16,23 +55,29 @@ static NSColor *th_rgb(CGFloat r, CGFloat g, CGFloat b) { return th_rgba(r, g, b
 static NSColor *th_accent(ThStyle s, CGFloat a)
 {
     switch (s) {
-    case ThStone: return th_rgba(0.80, 0.16, 0.10, a);
+    case ThStone: return th_rgba(239 / 255.0, 171 / 255.0, 107 / 255.0, a);   /* #EFAB6B ouro do launcher */
     case ThIron: return th_rgba(0.85, 0.58, 0.20, a);
     case ThBronze: return th_rgba(0.92, 0.42, 0.10, a);
     default: return th_rgba(0.16, 0.70, 0.70, a);
     }
 }
-static NSColor *th_text(ThStyle s) { return s == ThTactical ? th_rgb(0.90, 0.94, 0.94) : th_rgb(0.95, 0.92, 0.85); }
-static NSColor *th_dim(ThStyle s) { return s == ThTactical ? th_rgb(0.58, 0.68, 0.69) : th_rgb(0.68, 0.64, 0.57); }
+static NSColor *th_text(ThStyle s) { return s == ThTactical ? th_rgb(0.90, 0.94, 0.94) : th_rgb(251 / 255.0, 235 / 255.0, 219 / 255.0); }
+static NSColor *th_dim(ThStyle s) { return s == ThTactical ? th_rgb(0.58, 0.68, 0.69) : th_rgb(201 / 255.0, 173 / 255.0, 150 / 255.0); }
 static NSFont *th_font(ThStyle s, CGFloat size, BOOL bold)
 {
-    NSFont *f = s == ThTactical ? [NSFont fontWithName:bold ? @"Arial-BoldMT" : @"ArialMT" size:size]
-                                : ([NSFont fontWithName:bold ? @"Copperplate-Bold" : @"Copperplate-Light" size:size] ?: [NSFont fontWithName:@"Copperplate" size:size]);
-    return f ?: [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
+    th_register_cinzel();
+    if (s == ThTactical) return [NSFont fontWithName:bold ? @"Arial-BoldMT" : @"ArialMT" size:size] ?: [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
+    if (bold) {
+        NSFont *f = [NSFont fontWithName:@"Cinzel-Bold" size:size] ?: [NSFont fontWithName:@"Cinzel" size:size];
+        if (f) return f;
+    }
+    return [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
 }
 static NSFont *th_title_font(ThStyle s, CGFloat size)
 {
-    return (s == ThTactical ? [NSFont fontWithName:@"Arial-Black" size:size] : [NSFont fontWithName:@"Copperplate-Bold" size:size]) ?: [NSFont boldSystemFontOfSize:size];
+    th_register_cinzel();
+    if (s == ThTactical) return [NSFont fontWithName:@"Arial-Black" size:size] ?: [NSFont boldSystemFontOfSize:size];
+    return [NSFont fontWithName:@"Cinzel-Bold" size:size] ?: [NSFont fontWithName:@"Cinzel" size:size] ?: [NSFont fontWithName:@"Copperplate-Bold" size:size] ?: [NSFont boldSystemFontOfSize:size];
 }
 
 /* ---- the picture ---- */
@@ -189,9 +234,10 @@ static void th_button(ThStyle st, NSRect r, NSString *title, BOOL primary, BOOL 
         [[[NSGradient alloc] initWithColorsAndLocations:th_rgba(1, 1, 1, hover ? 0.22 : 0.15), 0.0, th_rgba(0, 0, 0, 0), 0.45, th_rgba(0, 0, 0, 1 - a + 0.20), 1.0, nil] drawInRect:r angle:-90];
         [NSGraphicsContext restoreGraphicsState];
     } else th_glass(r, 9, th_rgba(1, 1, 1, hover ? 0.11 : 0.06), hover ? th_accent(st, 0.85) : nil, 1, blurred, full);
-    NSShadow *ts = [NSShadow new]; ts.shadowColor = th_rgba(0, 0, 0, 0.75); ts.shadowOffset = NSMakeSize(0, -1); ts.shadowBlurRadius = 2;
-    CGFloat fs = primary ? 21 : 17, room = r.size.width - 24;
+    NSShadow *ts = [NSShadow new]; ts.shadowColor = primary ? th_rgba(1, 1, 1, 0.18) : th_rgba(0, 0, 0, 0.75); ts.shadowOffset = NSMakeSize(0, -1); ts.shadowBlurRadius = 2;
+    NSColor *fg = (primary && st == ThStone) ? th_rgb(24 / 255.0, 18 / 255.0, 17 / 255.0) : th_text(st);
+    CGFloat fs = primary ? 19 : 15.5, room = r.size.width - 24;
     NSDictionary *at; NSSize sz;
-    for (;;) { at = @{NSFontAttributeName: th_font(st, fs, YES), NSForegroundColorAttributeName: th_text(st), NSShadowAttributeName: ts, NSKernAttributeName: @0.6}; sz = [title sizeWithAttributes:at]; if (sz.width <= room || fs <= 11) break; fs -= 0.5; }
+    for (;;) { at = @{NSFontAttributeName: th_font(st, fs, YES), NSForegroundColorAttributeName: fg, NSShadowAttributeName: ts, NSKernAttributeName: @0.5}; sz = [title sizeWithAttributes:at]; if (sz.width <= room || fs <= 11) break; fs -= 0.5; }
     [title drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2 + (down ? -1 : 0)) withAttributes:at];
 }

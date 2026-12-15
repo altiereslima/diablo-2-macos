@@ -35,6 +35,9 @@ extern int w32_screen_w, w32_screen_h; extern double w32_screen_scale;
 extern void (*w32_host_window_created)(uint32_t, int, int, int, int, uint32_t);
 extern void (*w32_host_window_changed)(uint32_t, int, int, int, int, int);
 extern char dsr_snapshot_path[1024];
+extern char w32_game_layer[1024];
+extern void d2_ground_labels_release_for_escape(void);
+static void d2_gamepad_on_mouse_move(void);
 
 static DsrShmHeader *H; static uint8_t *ring;
 static CAMetalLayer *layer; static NSWindow *win; static uint32_t game_hwnd;
@@ -419,6 +422,7 @@ static void key_event(uint16_t code, int down, int repeat)
 {
     if (code >= 128 || !keymap[code].vk) return;
     Key k = keymap[code]; int alt = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+    if (down && k.vk == 0x1b) d2_ground_labels_release_for_escape();
     uint32_t prev = (w32_keys[k.vk] & 0x80) ? 1 : 0;
     w32_keys[k.vk] = down ? (uint8_t)(0x80 | ((w32_keys[k.vk] & 1) ^ (repeat ? 0 : 1))) : (uint8_t)(w32_keys[k.vk] & 1);
     if (k.vk == 0x10) w32_keys[code == 0x3c ? 0xa1 : 0xa0] = w32_keys[0x10];
@@ -475,6 +479,7 @@ static int borderless(void) { return getenv("DS_BORDERLESS") || notch_around(); 
 - (CALayer *)makeBackingLayer { return layer; }
 - (void)moved:(NSEvent *)e
 {
+    d2_gamepad_on_mouse_move();
     /* Relative motion, applied to the game's cursor: the game reads it every frame, moves its own pointer by the
      * distance from the window centre and re-centres it (SetCursorPos). One scale for both axes: the picture is
      * shown aspect-correct (the 800x600 menus with bars at the sides). */
@@ -536,6 +541,8 @@ static void rel_motion(double gx, double gy)
         key_event(e.keyCode, (e.modifierFlags & mods[k].flag) != 0, 0);
 }
 @end
+
+#include "d2_gamepad.m"
 
 // ---------------------------------------------------------------- window + capture
 static void capture(int on)
@@ -663,19 +670,19 @@ static GameListPanel *game_list;
 static NSString *gl_where(const D2NetGame *g)
 {
     uint32_t ip = ntohl(g->ip); char a[32]; struct in_addr ia = {g->ip}; inet_ntop(AF_INET, &ia, a, sizeof a);
-    if ((ip >> 24) == 127 && getenv("D2_RELAY") && *getenv("D2_RELAY")) return @"Online server (relay)";   /* the room (relay.c) */
-    return (ip >> 24) == 127 ? @"This Mac" : g->local ? [NSString stringWithFormat:@"Local network (%s)", a] : [NSString stringWithFormat:@"Internet (%s)", a];
+    if ((ip >> 24) == 127 && getenv("D2_RELAY") && *getenv("D2_RELAY")) return @"Servidor online (relay)";   /* the room (relay.c) */
+    return (ip >> 24) == 127 ? @"Este Mac" : g->local ? [NSString stringWithFormat:@"Rede local (%s)", a] : [NSString stringWithFormat:@"Internet (%s)", a];
 }
 @implementation GameListPanel
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t { (void)t; return (NSInteger)self.rows.count; }
 - (id)tableView:(NSTableView *)t objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)r
 {
     (void)t; D2NetGame g; [self.rows[(NSUInteger)r] getValue:&g];
-    static NSString *const cls[] = {@"Amazon", @"Sorceress", @"Necromancer", @"Paladin", @"Barbarian", @"Druid", @"Assassin"};
-    static NSString *const diff[] = {@"Normal", @"Nightmare", @"Hell"};
+    static NSString *const cls[] = {@"Amazona", @"Feiticeira", @"Necromante", @"Paladino", @"Bárbaro", @"Druida", @"Assassina"};
+    static NSString *const diff[] = {@"Normal", @"Pesadelo", @"Inferno"};
     NSString *k = col.identifier;
-    if ([k isEqualToString:@"name"]) return g.name[0] ? @(g.name) : @"Diablo II game";
-    if ([k isEqualToString:@"hero"]) return g.level ? [NSString stringWithFormat:@"%@, level %d", cls[g.cls % 7], g.level] : @"";
+    if ([k isEqualToString:@"name"]) return g.name[0] ? @(g.name) : @"Partida de Diablo II";
+    if ([k isEqualToString:@"hero"]) return g.level ? [NSString stringWithFormat:@"%@, nível %d", cls[g.cls % 7], g.level] : @"";
     if ([k isEqualToString:@"diff"]) return g.level ? diff[g.difficulty % 3] : @"";
     if ([k isEqualToString:@"players"]) return [NSString stringWithFormat:@"%d / %d", g.players ? g.players : 1, g.max ? g.max : 8];
     return gl_where(&g);
@@ -691,8 +698,8 @@ static NSString *gl_where(const D2NetGame *g)
     if (self.table.selectedRow < 0 && a.count) [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     self.join.enabled = self.table.selectedRow >= 0;
     const char *grp = getenv("D2_P2P_GROUP");
-    self.status.stringValue = n ? [NSString stringWithFormat:@"%d game%@ found%@", n, n == 1 ? @"" : @"s", grp && *grp ? @" in your group" : @""]
-                                : [NSString stringWithFormat:@"Looking for games%@… a hosted game shows up here within a few seconds.", grp && *grp ? @" in your group" : @""];
+    self.status.stringValue = n ? [NSString stringWithFormat:@"%d partida%@ encontrada%@%@", n, n == 1 ? @"" : @"s", n == 1 ? @"" : @"s", grp && *grp ? @" no seu grupo" : @""]
+                                : [NSString stringWithFormat:@"Procurando partidas%@… uma partida hospedada aparece aqui em poucos segundos.", grp && *grp ? @" no seu grupo" : @""];
     if (n && test_mode && getenv("D2_GAMELIST_AUTO")) [self joinClicked:nil];
 }
 - (void)closeKeepingBox
@@ -716,21 +723,21 @@ static NSString *gl_where(const D2NetGame *g)
     if (!self.panel) {
         NSPanel *p = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 640, 380) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskUtilityWindow
                                                  backing:NSBackingStoreBuffered defer:NO];
-        p.title = @"Diablo II — Join a Game"; p.releasedWhenClosed = NO; p.level = NSStatusWindowLevel; p.hidesOnDeactivate = NO;
+        p.title = @"Diablo II — Entrar em uma Partida"; p.releasedWhenClosed = NO; p.level = NSStatusWindowLevel; p.hidesOnDeactivate = NO;
         p.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllSpaces;
         p.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         NSView *cv = p.contentView;
-        NSTextField *head = [NSTextField labelWithString:@"Games hosted by other players (no Battle.net needed)"]; head.font = [NSFont boldSystemFontOfSize:13];
+        NSTextField *head = [NSTextField labelWithString:@"Partidas hospedadas por outros jogadores (sem Battle.net)"]; head.font = [NSFont boldSystemFontOfSize:13];
         head.frame = NSMakeRect(16, 346, 600, 20); [cv addSubview:head];
         NSScrollView *sc = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 72, 608, 266)]; sc.hasVerticalScroller = YES; sc.borderType = NSBezelBorder;
         NSTableView *t = [[NSTableView alloc] initWithFrame:sc.bounds]; t.usesAlternatingRowBackgroundColors = YES; t.allowsEmptySelection = YES;
-        struct { NSString *id, *title; CGFloat w; } cols[] = {{@"name", @"Host", 130}, {@"hero", @"Character", 150}, {@"diff", @"Difficulty", 80}, {@"players", @"Players", 60}, {@"where", @"Where", 170}};
+        struct { NSString *id, *title; CGFloat w; } cols[] = {{@"name", @"Anfitrião", 130}, {@"hero", @"Personagem", 150}, {@"diff", @"Dificuldade", 80}, {@"players", @"Jogadores", 65}, {@"where", @"Origem", 165}};
         for (size_t k = 0; k < 5; k++) { NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:cols[k].id]; c.title = cols[k].title; c.width = cols[k].w; [t addTableColumn:c]; }
         t.dataSource = self; t.delegate = self; t.target = self; t.doubleAction = @selector(joinClicked:);
         sc.documentView = t; [cv addSubview:sc];
         NSTextField *st = [NSTextField labelWithString:@""]; st.frame = NSMakeRect(16, 44, 608, 18); st.textColor = NSColor.secondaryLabelColor; [cv addSubview:st];
-        NSButton *j = [NSButton buttonWithTitle:@"Join" target:self action:@selector(joinClicked:)]; j.keyEquivalent = @"\r"; j.frame = NSMakeRect(524, 8, 100, 32); [cv addSubview:j];
-        NSButton *ad = [NSButton buttonWithTitle:@"Enter an Address" target:self action:@selector(addressClicked:)]; ad.keyEquivalent = @"\x1b"; ad.frame = NSMakeRect(370, 8, 150, 32); [cv addSubview:ad];
+        NSButton *j = [NSButton buttonWithTitle:@"Entrar" target:self action:@selector(joinClicked:)]; j.keyEquivalent = @"\r"; j.frame = NSMakeRect(524, 8, 100, 32); [cv addSubview:j];
+        NSButton *ad = [NSButton buttonWithTitle:@"Digitar Endereço" target:self action:@selector(addressClicked:)]; ad.keyEquivalent = @"\x1b"; ad.frame = NSMakeRect(360, 8, 158, 32); [cv addSubview:ad];
         self.panel = p; self.table = t; self.status = st; self.join = j;
     }
     d2net_search(1); self.rows = @[]; [self.table reloadData];
@@ -762,8 +769,8 @@ static void game_list_open(int open)
 static void show_report_alert_plain(NSString *title, NSString *path)
 {
     NSAlert *al = [NSAlert new]; al.alertStyle = NSAlertStyleWarning; al.messageText = title;
-    al.informativeText = [NSString stringWithFormat:@"A report was saved:\n%@\n\nIt says what the game was doing, so the problem can be found and fixed.", path];
-    [al addButtonWithTitle:@"Show Report"]; [al addButtonWithTitle:@"OK"];
+    al.informativeText = [NSString stringWithFormat:@"Um relatório foi salvo:\n%@\n\nEle registra o que o jogo estava fazendo para que o problema possa ser analisado e corrigido.", path];
+    [al addButtonWithTitle:@"Mostrar Relatório"]; [al addButtonWithTitle:@"OK"];
     [NSApp activateIgnoringOtherApps:YES];
     if ([al runModal] == NSAlertFirstButtonReturn) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
 }
@@ -784,7 +791,7 @@ static void *game_thread(void *arg)
         capture(0);
         if (path && !test_mode) {
             leave_fullscreen(); [win orderOut:nil]; [NSApp setPresentationOptions:NSApplicationPresentationDefault];
-            show_report_alert(@"Diablo II stopped unexpectedly.", path);
+            show_report_alert(@"Diablo II foi encerrado inesperadamente.", path);
         }
         exit((int)code);
     });
@@ -800,7 +807,7 @@ static void report_from_last_session(const char *data)
         if (([f hasPrefix:@"crash-"] || ([f hasPrefix:@"hang-"] && ![f hasPrefix:@"hang-recovered-"])) && (!newest || [f compare:newest] == NSOrderedDescending)) newest = f;
     if (!newest || [newest compare:seen] != NSOrderedDescending) return;
     [newest writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    show_report_alert([newest hasPrefix:@"hang-"] ? @"Last time, Diablo II stopped responding." : @"Last time, Diablo II stopped unexpectedly.",
+    show_report_alert([newest hasPrefix:@"hang-"] ? @"Na última execução, Diablo II parou de responder." : @"Na última execução, Diablo II foi encerrado inesperadamente.",
                       [dir stringByAppendingPathComponent:newest]);
 }
 static void on_objc_exception(NSException *e)
@@ -859,6 +866,50 @@ static void quick_exit_watch(void)
         else if (CACurrentMediaTime() - since >= 1.5) { fprintf(stderr, "host: quick exit (View + Menu held)\n"); [NSApp terminate:nil]; }
     });
     dispatch_resume(t);
+}
+
+/* Mount the bundled PT-BR translation overlay (data/local/...) when D2_LANG=pt-br (or default outside test mode). */
+static void setup_ptbr_layer(NSString *bin, const char *data)
+{
+    const char *lang = getenv("D2_LANG");
+    if (lang && strcmp(lang, "pt-br") != 0) { w32_game_layer[0] = 0; return; }
+    if (!lang && getenv("DS_TEST")) { w32_game_layer[0] = 0; return; }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *res = [bin stringByAppendingPathComponent:@"../Resources"].stringByStandardizingPath;
+    NSString *marker = @"data/local/lng/eng/string.tbl";
+    NSArray<NSString *> *dirs = @[
+        [res stringByAppendingPathComponent:@"pt-br"],
+        [[bin stringByAppendingPathComponent:@"../../assets/pt-br"] stringByStandardizingPath],
+        [[bin stringByAppendingPathComponent:@"../assets/pt-br"] stringByStandardizingPath],
+        [[NSString stringWithUTF8String:data] stringByAppendingPathComponent:@"pt-br"],
+    ];
+    for (NSString *d in dirs) {
+        if ([fm fileExistsAtPath:[d stringByAppendingPathComponent:marker]]) {
+            snprintf(w32_game_layer, sizeof w32_game_layer, "%s", d.fileSystemRepresentation);
+            setenv("D2_LANG", "pt-br", 1);
+            fprintf(stderr, "Diablo2Native: PT-BR layer enabled (%s)\n", w32_game_layer);
+            return;
+        }
+    }
+    NSArray<NSString *> *archives = @[
+        [res stringByAppendingPathComponent:@"pt-br.tar.xz"],
+        [[bin stringByAppendingPathComponent:@"../../assets/pt-br.tar.xz"] stringByStandardizingPath],
+        [[bin stringByAppendingPathComponent:@"../assets/pt-br.tar.xz"] stringByStandardizingPath],
+    ];
+    NSString *dst = [[NSString stringWithUTF8String:data] stringByAppendingPathComponent:@"pt-br"];
+    for (NSString *arc in archives) {
+        if (![fm fileExistsAtPath:arc]) continue;
+        [fm createDirectoryAtPath:dst withIntermediateDirectories:YES attributes:nil error:nil];
+        NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/usr/bin/tar"];
+        t.arguments = @[@"-xJf", arc, @"-C", dst];
+        @try { [t launchAndReturnError:nil]; [t waitUntilExit]; } @catch (NSException *e) { (void)e; }
+        if ([fm fileExistsAtPath:[dst stringByAppendingPathComponent:marker]]) {
+            snprintf(w32_game_layer, sizeof w32_game_layer, "%s", dst.fileSystemRepresentation);
+            setenv("D2_LANG", "pt-br", 1);
+            fprintf(stderr, "Diablo2Native: PT-BR layer extracted (%s)\n", w32_game_layer);
+            return;
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -953,7 +1004,8 @@ int main(int argc, char **argv)
                                     NSWorkspace.sharedWorkspace.frontmostApplication.localizedName.UTF8String); }];
                         [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes]; }
         NSMenu *bar = [NSMenu new], *appm = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; it.submenu = appm; [bar addItem:it];
-        [appm addItemWithTitle:@"Quit Diablo II" action:@selector(terminate:) keyEquivalent:@"q"]; NSApp.mainMenu = bar;
+        [appm addItemWithTitle:@"Sair do Diablo II" action:@selector(terminate:) keyEquivalent:@"q"]; NSApp.mainMenu = bar;
+        if (!test_mode) d2_gamepad_start();
 
         layer = [CAMetalLayer layer]; layer.device = MTLCreateSystemDefaultDevice(); layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         layer.framebufferOnly = YES; layer.opaque = YES; layer.contentsGravity = kCAGravityResizeAspect; layer.maximumDrawableCount = 3;
@@ -965,6 +1017,7 @@ int main(int argc, char **argv)
         H = m; ring = (uint8_t *)m + DSR_HEADER_SIZE; H->magic = DSR_SHM_MAGIC; H->version = 1;
         dsr_attach_consumer(H);
         w32_host_window_created = window_created; w32_host_window_changed = window_changed; w32_host_game_list = game_list_open;
+        setup_ptbr_layer(bin, data);
         if (w32_prepare(exe, game, drive_c, overlay)) { fprintf(stderr, "Diablo2Native: cannot load %s\n", exe); return 1; }
         d2net_start();                                                /* Internet games: learn the public address (runtime/win32/d2net.c) */
         if (!test_mode) report_from_last_session(data);

@@ -95,13 +95,13 @@ static NSString *found_version(NSString *folder, NSDictionary *cfg)
 static NSString *check_game(NSString *folder, NSDictionary *cfg)
 {
     NSString *exe = find_ci(folder, cfg[@"exe"]);
-    if (!exe) return [NSString stringWithFormat:@"That folder doesn't have %@ in it.", cfg[@"exe"]];
+    if (!exe) return [NSString stringWithFormat:@"Esta pasta não contém %@.", cfg[@"exe"]];
     NSString *sha = sha256_of(exe);
     if (cfg[@"exe_refuse"][sha ?: @""]) return cfg[@"exe_refuse"][sha];   /* a copy this app can't use, with what to do instead */
     if (!version_of(cfg, sha))
-        return [NSString stringWithFormat:@"This isn't the version of %@ this app works with. It needs %@.", cfg[@"name"], cfg[@"version"]];
+        return [NSString stringWithFormat:@"Esta não é a versão de %@ compatível com este app. É necessária a versão %@.", cfg[@"name"], cfg[@"version"]];
     for (NSString *r in cfg[@"required"]) if (!find_ci(folder, r))
-        return [NSString stringWithFormat:@"That copy of %@ is incomplete: %@ is missing.", cfg[@"name"], r];
+        return [NSString stringWithFormat:@"Esta cópia de %@ está incompleta: falta o arquivo %@.", cfg[@"name"], r];
     return nil;
 }
 /* game.json "package": an installer package the game can come in (GOG's Mac .pkg of Theme Park): {name, sha256, member,
@@ -111,7 +111,7 @@ static NSString *open_package(NSString *pkg, NSDictionary *cfg, NSString *root, 
 {
     NSDictionary *pk = cfg[@"package"];
     if (!pk) return nil;
-    if (![sha256_of(pkg) isEqualToString:pk[@"sha256"]]) { *problem = [NSString stringWithFormat:@"That isn't the package this app works with (%@).", pk[@"name"]]; return nil; }
+    if (![sha256_of(pkg) isEqualToString:pk[@"sha256"]]) { *problem = [NSString stringWithFormat:@"Este não é o pacote compatível (%@).", pk[@"name"]]; return nil; }
     NSString *dir = [root stringByAppendingPathComponent:@".setup/package"], *game = [[dir stringByAppendingPathComponent:@"extracted"] stringByAppendingPathComponent:pk[@"payload"]];
     if (find_ci(game, cfg[@"exe"])) return game.stringByStandardizingPath;
     NSFileManager *fm = NSFileManager.defaultManager; [fm removeItemAtPath:dir error:nil];
@@ -124,11 +124,11 @@ static NSString *open_package(NSString *pkg, NSDictionary *cfg, NSString *root, 
     for (NSArray *st in steps) {
         NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:st[0]]; t.arguments = [st subarrayWithRange:NSMakeRange(1, st.count - 1)];
         t.standardOutput = t.standardError = [NSFileHandle fileHandleWithNullDevice];
-        if (![t launchAndReturnError:nil]) { *problem = @"Couldn't open the package."; return nil; }
+        if (![t launchAndReturnError:nil]) { *problem = @"Não foi possível abrir o pacote."; return nil; }
         [t waitUntilExit];
-        if (t.terminationStatus) { *problem = @"Couldn't open the package: is there enough free space?"; return nil; }
+        if (t.terminationStatus) { *problem = @"Não foi possível abrir o pacote: verifique se há espaço livre em disco."; return nil; }
     }
-    if (!find_ci(game, cfg[@"exe"])) { *problem = @"The package didn't have the game in it."; return nil; }
+    if (!find_ci(game, cfg[@"exe"])) { *problem = @"O pacote não contém o jogo."; return nil; }
     return game.stringByStandardizingPath;
 }
 static NSString *package_in(NSString *folder, NSDictionary *cfg)   /* the package file in a dropped folder (Downloads), 2 levels at most */
@@ -189,8 +189,8 @@ static NSArray<NSDictionary *> *search_game(NSDictionary *cfg, volatile BOOL *st
         NSDictionary *pk = cfg[@"package"];
         if (pk) for (NSString *n in names) if ([n caseInsensitiveCompare:pk[@"name"]] == NSOrderedSame) {   /* the installer package (Downloads) */
             NSString *f = [here stringByAppendingPathComponent:n];
-            [found addObject:[sha256_of(f) isEqualToString:pk[@"sha256"]] ? @{@"path": f, @"version": pk[@"version"] ?: @"the installer package"}
-                                                                            : @{@"path": f, @"problem": @"That isn't the package this app works with."}];
+            [found addObject:[sha256_of(f) isEqualToString:pk[@"sha256"]] ? @{@"path": f, @"version": pk[@"version"] ?: @"pacote de instalação"}
+                                                                            : @{@"path": f, @"problem": @"Este não é o pacote compatível com este app."}];
         }
         if (hit && find_ci(here, exe)) {
             NSString *problem = check_game(here, cfg);
@@ -245,8 +245,8 @@ static void restart_app(NSDictionary *cfg)
 - (void)drawRect:(NSRect)d
 {
     NSRect b = self.bounds; th_stage(self.style, b, self.soft, NSMakePoint(NSMidX(b), 270));
-    th_title(self.style, self.gameTitle, @"NATIVE EDITION", NSMakeRect(0, b.size.height - 110, b.size.width, 96), 44);
-    th_glass(NSMakeRect(50, 100, b.size.width - 100, 334), 14, th_rgba(0.05, 0.04, 0.05, 0.26), th_accent(self.style, 0.8), 1.5, self.blurred, b);
+    th_title(self.style, self.gameTitle, @"EDIÇÃO NATIVA  ·  PT-BR", NSMakeRect(0, b.size.height - 110, b.size.width, 96), 44);
+    th_glass(NSMakeRect(50, 100, b.size.width - 100, 334), 14, th_rgba(24 / 255.0, 18 / 255.0, 17 / 255.0, 0.44), th_accent(self.style, 0.8), 1.5, self.blurred, b);
 }
 @end
 static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bounds fromView:art]; }
@@ -323,7 +323,8 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     NSRect full = NSMakeRect(0, 0, 800, 560);
     _win = [[NSWindow alloc] initWithContentRect:full styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     _win.title = _cfg[@"name"]; _win.backgroundColor = NSColor.blackColor; _win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]; _win.releasedWhenClosed = NO; [_win center];
-    _art = [[ArtView alloc] initWithFrame:full]; _art.style = _st; _art.gameTitle = _cfg[@"title"] ?: [_cfg[@"name"] uppercaseString]; [_art usePicture:th_scene(_st, 800, 560, 2)]; _win.contentView = _art;
+    _art = [[ArtView alloc] initWithFrame:full]; _art.style = _st; _art.gameTitle = _cfg[@"title"] ?: [_cfg[@"name"] uppercaseString];
+    [_art usePicture:th_launcher_asset(@"fundo-capa.jpg") ?: th_scene(_st, 800, 560, 2)]; _win.contentView = _art;
     NSView *v = _art;
     _title = [self label:NSMakeRect(80, 384, 640, 36) font:th_font(_st, 25, YES) color:th_text(_st)]; [v addSubview:_title];
     _body = [self label:NSMakeRect(90, 324, 620, 56) font:th_font(_st, 15, NO) color:th_text(_st)]; [v addSubview:_body];
@@ -343,6 +344,8 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 /* the store's art, as the launcher uses it: from the file if an earlier run saved it, else fetched in the background. Offline, the drawn scene stays */
 - (void)loadPicture
 {
+    NSImage *bundled = th_launcher_asset(@"fundo-capa.jpg");
+    if (bundled.isValid) { [_art usePicture:bundled]; return; }
     NSString *url = _cfg[@"art_url"], *dest = [_root stringByAppendingPathComponent:@"art/banner.jpg"]; ArtView *art = _art;
     NSImage *have = [[NSImage alloc] initWithContentsOfFile:dest];
     if (have.isValid) { [art usePicture:have]; return; }
@@ -367,16 +370,16 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 - (void)showWaiting:(NSString *)problem
 {
     _busy = NO; _found = nil; _zone.hidden = NO; _zone.enabled = YES; _bar.hidden = YES;
-    _title.stringValue = @"Set Up";
-    _body.stringValue = [NSString stringWithFormat:@"This app uses your own copy of the game. Nothing else to install.\n%@", _cfg[@"where"]];
-    _zone.line = [NSString stringWithFormat:@"Drop your %@ folder here\nor on the app's icon", _cfg[@"name"]]; _zone.needsDisplay = YES;
-    _note.stringValue = problem ?: [NSString stringWithFormat:@"You can also put it in ~/Games/%@/Put Game Files Here.", _cfg[@"folder"]];
+    _title.stringValue = @"Configuração Inicial";
+    _body.stringValue = [NSString stringWithFormat:@"Este app usa sua própria cópia do jogo. Widescreen, 60 fps, controle e PT-BR já vêm integrados.\n%@", _cfg[@"where"]];
+    _zone.line = [NSString stringWithFormat:@"Arraste e solte sua pasta do %@ aqui\nou sobre o ícone do aplicativo", _cfg[@"name"]]; _zone.needsDisplay = YES;
+    _note.stringValue = problem ?: [NSString stringWithFormat:@"Você também pode copiar a pasta para ~/Games/%@/Put Game Files Here.", _cfg[@"folder"]];
     _note.textColor = problem ? th_rgb(1, 0.60, 0.50) : th_dim(_st);
     __weak SetupController *me = self;
-    [self button:_fourth title:@"Search"]; _onFourth = ^{ [me search]; };
-    [self button:_primary title:@"Choose..."]; _onPrimary = ^{ [me choose]; };
-    [self button:_secondary title:@"Open Folder"]; _onSecondary = ^{ [me openInbox]; };
-    [self button:_tertiary title:@"Quit"]; _onTertiary = ^{ [NSApp terminate:nil]; };
+    [self button:_fourth title:@"Procurar"]; _onFourth = ^{ [me search]; };
+    [self button:_primary title:@"Escolher…"]; _onPrimary = ^{ [me choose]; };
+    [self button:_secondary title:@"Abrir Pasta"]; _onSecondary = ^{ [me openInbox]; };
+    [self button:_tertiary title:@"Sair"]; _onTertiary = ^{ [NSApp terminate:nil]; };
     if (problem) [self shot:@"problem"];
 }
 - (void)openInbox
@@ -386,8 +389,8 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 }
 - (void)choose
 {
-    NSOpenPanel *p = [NSOpenPanel openPanel]; p.canChooseDirectories = YES; p.canChooseFiles = NO; p.prompt = @"Use This Folder";
-    p.message = [NSString stringWithFormat:@"Choose your %@ folder", _cfg[@"name"]];
+    NSOpenPanel *p = [NSOpenPanel openPanel]; p.canChooseDirectories = YES; p.canChooseFiles = NO; p.prompt = @"Usar Esta Pasta";
+    p.message = [NSString stringWithFormat:@"Escolha a pasta da sua instalação do %@", _cfg[@"name"]];
     [p beginSheetModalForWindow:_win completionHandler:^(NSModalResponse r) { if (r == NSModalResponseOK) [self tryPath:p.URL.path]; }];
 }
 /* Search: looks through the usual places (search_roots) on another thread; one copy that checks out goes straight to
@@ -396,9 +399,9 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 {
     if (_busy) return;
     _busy = YES; _stopSearch = NO; _zone.enabled = NO;
-    _note.stringValue = @"Searching Steam, GOG and CrossOver folders, your home folder and other disks..."; _note.textColor = th_dim(_st);
+    _note.stringValue = @"Procurando nas pastas Steam, GOG, CrossOver, pasta pessoal e outros discos…"; _note.textColor = th_dim(_st);
     __weak SetupController *me = self;
-    [self button:_fourth title:@"Stop"]; _onFourth = ^{ SetupController *s = me; s->_stopSearch = YES; };
+    [self button:_fourth title:@"Parar"]; _onFourth = ^{ SetupController *s = me; s->_stopSearch = YES; };
     NSDictionary *cfg = _cfg; volatile BOOL *stop = &_stopSearch;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray *found = search_game(cfg, stop);
@@ -410,8 +413,8 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     NSArray *good = [found filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"version != nil"]];
     if (getenv("DS_SETUP_SEARCHLOG")) for (NSDictionary *f in found) fprintf(stderr, "setup: search found %s: %s\n", [f[@"path"] UTF8String], [(f[@"version"] ?: f[@"problem"]) UTF8String]);
     if (!good.count) {
-        [self showWaiting:found.count ? [NSString stringWithFormat:@"Found %@, but: %@", [found[0][@"path"] stringByAbbreviatingWithTildeInPath], found[0][@"problem"]]
-                                      : [NSString stringWithFormat:@"Couldn't find %@ on this Mac. Drop its folder here, or Choose... it.", _cfg[@"name"]]];
+        [self showWaiting:found.count ? [NSString stringWithFormat:@"Encontrado em %@, mas: %@", [found[0][@"path"] stringByAbbreviatingWithTildeInPath], found[0][@"problem"]]
+                                      : [NSString stringWithFormat:@"Não foi possível encontrar %@ neste Mac. Arraste a pasta aqui ou clique em Escolher…", _cfg[@"name"]]];
         return;
     }
     _fromSearch = YES;                                   /* found where it lives (a Steam library, another app): never offered to the Trash */
@@ -419,11 +422,11 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     void (^use)(NSString *) = ^(NSString *p) { BOOL isPkg = [p.pathExtension caseInsensitiveCompare:@"pkg"] == NSOrderedSame || (pkname && [p.lastPathComponent caseInsensitiveCompare:pkname] == NSOrderedSame);
         if (isPkg) [self tryPath:p]; else [self showFound:p]; };   /* a package is opened first */
     if (good.count == 1) { use(good[0][@"path"]); return; }
-    NSAlert *a = [NSAlert new]; a.messageText = [NSString stringWithFormat:@"Found %lu copies of %@", (unsigned long)good.count, _cfg[@"name"]];
-    a.informativeText = @"Which one should the app use?";
+    NSAlert *a = [NSAlert new]; a.messageText = [NSString stringWithFormat:@"Encontradas %lu cópias de %@", (unsigned long)good.count, _cfg[@"name"]];
+    a.informativeText = @"Qual delas o aplicativo deve usar?";
     NSPopUpButton *pop = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 460, 26) pullsDown:NO];
     for (NSDictionary *f in good) [pop addItemWithTitle:[NSString stringWithFormat:@"%@ (%@)", [f[@"path"] stringByAbbreviatingWithTildeInPath], f[@"version"]]];
-    a.accessoryView = pop; [a addButtonWithTitle:@"Use This One"]; [a addButtonWithTitle:@"Cancel"];
+    a.accessoryView = pop; [a addButtonWithTitle:@"Usar Esta"]; [a addButtonWithTitle:@"Cancelar"];
     [a beginSheetModalForWindow:_win completionHandler:^(NSModalResponse r) {
         if (r == NSAlertFirstButtonReturn) use(good[(NSUInteger)pop.indexOfSelectedItem][@"path"]); else [self showWaiting:nil];
     }];
@@ -437,13 +440,13 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     NSString *pkg = !dir && _cfg[@"package"] && [path.lastPathComponent caseInsensitiveCompare:_cfg[@"package"][@"name"]] == NSOrderedSame ? path : nil;   /* the package itself */
     if (!pkg && !dir && _cfg[@"package"] && [path.pathExtension caseInsensitiveCompare:@"pkg"] == NSOrderedSame) pkg = path;
     if (!dir) path = path.stringByDeletingLastPathComponent;
-    _busy = YES; _note.stringValue = pkg ? @"Opening the package..." : @"Checking that folder..."; _note.textColor = th_dim(_st);
+    _busy = YES; _note.stringValue = pkg ? @"Abrindo pacote…" : @"Verificando pasta…"; _note.textColor = th_dim(_st);
     NSDictionary *cfg = _cfg; NSString *root = _root;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *game = pkg ? nil : locate_game(path, cfg), *problem = nil;
         NSString *p = pkg ?: (game ? nil : package_in(path, cfg));
         if (p) game = open_package(p, cfg, root, &problem);
-        if (!problem) problem = game ? check_game(game, cfg) : [NSString stringWithFormat:@"That folder doesn't have %@ in it.", cfg[@"exe"]];
+        if (!problem) problem = game ? check_game(game, cfg) : [NSString stringWithFormat:@"Esta pasta não contém %@.", cfg[@"exe"]];
         if (p && !problem) self->_fromSearch = YES;                                   /* taken out of a package: nothing to put in the Trash */
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_busy = NO;
@@ -468,12 +471,12 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 - (void)showFound:(NSString *)game
 {
     _found = game; _zone.hidden = YES; _bar.hidden = YES;
-    _title.stringValue = [NSString stringWithFormat:@"Found Version %@", found_version(game, _cfg)];
-    _body.stringValue = [NSString stringWithFormat:@"Set it up now? This builds the game for your Mac and takes about %@ minutes.\nYour files aren't changed.", _cfg[@"minutes"]];
+    _title.stringValue = [NSString stringWithFormat:@"Versão %@ encontrada", found_version(game, _cfg)];
+    _body.stringValue = [NSString stringWithFormat:@"Configurar agora? O jogo será compilado nativamente para o seu Mac (cerca de %@ minutos).\nSeus arquivos originais não são alterados.", _cfg[@"minutes"]];
     _note.stringValue = game; _note.textColor = th_dim(_st);
     __weak SetupController *me = self; NSString *inbox = _inbox;
-    [self button:_fourth title:nil]; [self button:_primary title:@"Set Up"]; _onPrimary = ^{ [me runSetup:game]; };
-    [self button:_secondary title:@"Not Now"]; _onSecondary = ^{ SetupController *s = me; if ([game hasPrefix:inbox]) s->_declined = game; [s showWaiting:nil]; };
+    [self button:_fourth title:nil]; [self button:_primary title:@"Configurar"]; _onPrimary = ^{ [me runSetup:game]; };
+    [self button:_secondary title:@"Agora Não"]; _onSecondary = ^{ SetupController *s = me; if ([game hasPrefix:inbox]) s->_declined = game; [s showWaiting:nil]; };
     [self button:_tertiary title:nil]; _onTertiary = nil;
     [self autoPress:@"found"];
 }
@@ -493,21 +496,21 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 - (void)fail:(NSString *)why
 {
     _busy = NO; _found = nil; _bar.hidden = YES; _zone.hidden = YES;
-    _title.stringValue = @"Setup Didn't Finish"; _body.stringValue = why; _note.stringValue = @"You can try again. It picks up where it stopped.";
+    _title.stringValue = @"A configuração não foi concluída"; _body.stringValue = why; _note.stringValue = @"Você pode tentar novamente; o processo continua de onde parou.";
     _note.textColor = th_dim(_st);
     __weak SetupController *me = self;
-    [self button:_fourth title:nil]; [self button:_primary title:@"Start Over"]; _onPrimary = ^{ [me showWaiting:nil]; };
-    [self button:_secondary title:nil]; _onSecondary = nil; [self button:_tertiary title:@"Quit"]; _onTertiary = ^{ [NSApp terminate:nil]; };
+    [self button:_fourth title:nil]; [self button:_primary title:@"Tentar de Novo"]; _onPrimary = ^{ [me showWaiting:nil]; };
+    [self button:_secondary title:nil]; _onSecondary = nil; [self button:_tertiary title:@"Sair"]; _onTertiary = ^{ [NSApp terminate:nil]; };
     [self shot:@"failed"]; if (getenv("DS_SETUP_PRESS")) { fprintf(stderr, "setup failed: %s\n", why.UTF8String); exit(3); }
 }
 - (void)runSetup:(NSString *)game
 {
     _busy = YES; _cancelled = NO; _zone.hidden = YES; _bar.hidden = NO; _bar.doubleValue = 0; _bar.needsDisplay = YES; _began = [NSDate date];
-    _title.stringValue = _updating ? @"Updating" : @"Setting Up";
-    _body.stringValue = @"Your Mac is building the game. You can keep using it while this runs."; _note.stringValue = @"Getting ready..."; _note.textColor = th_dim(_st);
+    _title.stringValue = _updating ? @"Atualizando" : @"Configurando";
+    _body.stringValue = @"Seu Mac está compilando o jogo nativamente. Você pode continuar usando o computador enquanto isso."; _note.stringValue = @"Preparando…"; _note.textColor = th_dim(_st);
     __weak SetupController *me = self;
     [self button:_fourth title:nil]; [self button:_primary title:nil]; _onPrimary = nil; [self button:_secondary title:nil]; _onSecondary = nil;
-    [self button:_tertiary title:@"Cancel"]; _onTertiary = ^{ SetupController *s = me; s->_cancelled = YES; if (s->_task.running) kill(-s->_task.processIdentifier, SIGTERM); };
+    [self button:_tertiary title:@"Cancelar"]; _onTertiary = ^{ SetupController *s = me; s->_cancelled = YES; if (s->_task.running) kill(-s->_task.processIdentifier, SIGTERM); };
     NSString *res = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"setup"], *root = _root, *inbox = _inbox;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *tools = [root stringByAppendingPathComponent:@".setup/tools"], *mark = [tools stringByAppendingPathComponent:@".ok"];
@@ -517,7 +520,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
             NSTask *x = [NSTask new]; x.executableURL = [NSURL fileURLWithPath:@"/usr/bin/tar"];
             x.arguments = @[@"-xf", [res stringByAppendingPathComponent:@"toolkit.tar.xz"], @"-C", tools];
             NSError *e = nil; [x launchAndReturnError:&e]; [x waitUntilExit];
-            if (e || x.terminationStatus) { dispatch_async(dispatch_get_main_queue(), ^{ [self fail:@"Couldn't unpack the setup tools. Is your disk full?"]; }); return; }
+            if (e || x.terminationStatus) { dispatch_async(dispatch_get_main_queue(), ^{ [self fail:@"Não foi possível descompactar as ferramentas de compilação. Verifique o espaço em disco."]; }); return; }
             NSTask *q = [NSTask new]; q.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xattr"];   /* tar carries the download's quarantine over: the app's own tools must run without a prompt each */
             q.arguments = @[@"-r", @"-d", @"com.apple.quarantine", tools]; q.standardError = [NSFileHandle fileHandleForWritingAtPath:@"/dev/null"];
             [q launchAndReturnError:nil]; [q waitUntilExit];
@@ -557,10 +560,10 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
         if (!e) [t waitUntilExit];
         pipe.fileHandleForReading.readabilityHandler = nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (e) [self fail:@"Couldn't start the setup tools."];
+            if (e) [self fail:@"Não foi possível iniciar as ferramentas de configuração."];
             else if (self->_cancelled) [self showWaiting:nil];
             else if (done) [self finishedFrom:game inbox:inbox];
-            else [self fail:lastError ?: @"Setup stopped unexpectedly."];
+            else [self fail:lastError ?: @"A configuração foi interrompida inesperadamente."];
         });
     });
 }
@@ -570,7 +573,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     static BOOL once; if (pct > 30 && !once) { once = YES; [self shot:@"progress"]; }
     NSTimeInterval t = -_began.timeIntervalSinceNow;
     NSString *left = @"";
-    if (pct > 8 && t > 8) { int m = (int)ceil(t * (100 - pct) / pct / 60); left = m <= 1 ? @"  ·  about a minute left" : [NSString stringWithFormat:@"  ·  about %d minutes left", m]; }
+    if (pct > 8 && t > 8) { int m = (int)ceil(t * (100 - pct) / pct / 60); left = m <= 1 ? @"  ·  cerca de 1 min restante" : [NSString stringWithFormat:@"  ·  cerca de %d min restantes", m]; }
     _note.stringValue = [text stringByAppendingString:left];
 }
 /* the files that were dropped stay put unless the player says otherwise; what came through the app's own folder is removed */
@@ -580,10 +583,10 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     if (game.length && [game hasPrefix:inbox]) { for (NSString *n in [fm contentsOfDirectoryAtPath:inbox error:nil]) [fm removeItemAtPath:[inbox stringByAppendingPathComponent:n] error:nil]; restart_app(cfg); return; }
     if (!game.length || _fromSearch) { restart_app(cfg); return; }
     if ([game.lowercaseString containsString:@"/steamapps/"] || [game containsString:@".app/"]) { restart_app(cfg); return; }   /* a store's own copy: Steam keeps it */
-    _busy = YES; _bar.hidden = YES; _title.stringValue = @"All Set";
-    _body.stringValue = @"The app has its own copy of the game now.\nWould you like to remove the folder you dropped, to save space?"; _note.stringValue = game; _note.textColor = th_dim(_st);
-    [self button:_fourth title:nil]; [self button:_primary title:@"Keep It and Play"]; _onPrimary = ^{ restart_app(cfg); };
-    [self button:_secondary title:@"Move to Trash"];
+    _busy = YES; _bar.hidden = YES; _title.stringValue = @"Tudo Pronto!";
+    _body.stringValue = @"O aplicativo já criou sua cópia nativa do jogo.\nDeseja mover a pasta original solta para o Lixo para economizar espaço?"; _note.stringValue = game; _note.textColor = th_dim(_st);
+    [self button:_fourth title:nil]; [self button:_primary title:@"Manter e Jogar"]; _onPrimary = ^{ restart_app(cfg); };
+    [self button:_secondary title:@"Mover para o Lixo"];
     _onSecondary = ^{ [NSWorkspace.sharedWorkspace recycleURLs:@[[NSURL fileURLWithPath:game]] completionHandler:^(NSDictionary *d, NSError *e) { restart_app(cfg); }]; };
     [self button:_tertiary title:nil]; _onTertiary = nil;
     [self autoPress:@"done"];
@@ -594,7 +597,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     [NSFileManager.defaultManager createDirectoryAtPath:_inbox withIntermediateDirectories:YES attributes:nil error:nil];
     [self buildWindow];
     NSMenu *bar = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; [bar addItem:it]; NSMenu *m = [NSMenu new];
-    [m addItemWithTitle:[@"Quit " stringByAppendingString:cfg[@"name"]] action:@selector(terminate:) keyEquivalent:@"q"]; it.submenu = m; NSApp.mainMenu = bar;
+    [m addItemWithTitle:[@"Sair do " stringByAppendingString:cfg[@"name"]] action:@selector(terminate:) keyEquivalent:@"q"]; it.submenu = m; NSApp.mainMenu = bar;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n
 {

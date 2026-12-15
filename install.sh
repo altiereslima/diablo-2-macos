@@ -79,6 +79,14 @@ A="$APPS/$APP_NAME.app"; echo "== installing $A"
 mkdir -p "$APPS"; rm -rf "$A"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 cp "$HERE/recomp/work/full/app/Diablo2Native" "$HERE/recomp/work/full/app/shaders.metal" "$HERE/recomp/work/full/app/dsr_snapshot.bin" "$A/Contents/MacOS/"
 cp "$HERE/recomp/work/Game.exe" "$A/Contents/Resources/Game.exe"
+if [ -d "$HERE/assets/launcher" ]; then
+  mkdir -p "$A/Contents/Resources/launcher"
+  cp -R "$HERE/assets/launcher/." "$A/Contents/Resources/launcher/"
+fi
+if [ -f "$HERE/assets/pt-br.tar.xz" ]; then
+  mkdir -p "$A/Contents/Resources/pt-br"
+  tar -xJf "$HERE/assets/pt-br.tar.xz" -C "$A/Contents/Resources/pt-br"
+fi
 # The game is copied into the data folder (game-files) and the app reads it from there, so the folder it was installed
 # from is no longer needed and can be deleted. On a Mac the copy is an APFS clone: it takes no extra space. Updates and
 # reinstalls keep using the copy. --in-place reads the given folder instead (nothing is copied).

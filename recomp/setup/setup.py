@@ -96,14 +96,14 @@ def locate_game(folder, cfg):
 def check_game(game, cfg):
     exe = find_ci(game, cfg["exe"])
     if not exe:
-        raise Stop(f"That folder doesn't have {cfg['exe']} in it.")
+        raise Stop(f"Esta pasta não contém {cfg['exe']}.")
     if sha256(exe) in cfg.get("exe_refuse", {}):
         raise Stop(cfg["exe_refuse"][sha256(exe)])
     if sha256(exe) not in cfg["exe_sha256"]:
-        raise Stop(f"This isn't the version of {cfg['name']} this app works with. It needs {cfg['version']}.")
+        raise Stop(f"Esta não é a versão de {cfg['name']} compatível com este app. É necessária a versão {cfg['version']}.")
     missing = [r for r in cfg["required"] if not find_ci(game, r)]
     if missing:
-        raise Stop(f"The game folder is incomplete: {missing[0]} is missing.")
+        raise Stop(f"A pasta do jogo está incompleta: falta o arquivo {missing[0]}.")
 
 
 def copy_game(src, dest, bar):
@@ -116,7 +116,7 @@ def copy_game(src, dest, bar):
         r = subprocess.run(["/bin/cp", "-R", src, part], capture_output=True, text=True)
         if r.returncode != 0:
             shutil.rmtree(part, ignore_errors=True)
-            raise Stop("Couldn't copy the game: is there enough free space? " + r.stderr.strip()[:160])
+            raise Stop("Não foi possível copiar o jogo: verifique se há espaço livre em disco. " + r.stderr.strip()[:160])
     shutil.rmtree(dest, ignore_errors=True)
     os.rename(part, dest)
     bar.at(1)
@@ -191,7 +191,7 @@ class Run:
         if not steps:
             bar.done += dict(STAGES)["prepare"]     # nothing to do: its share of the bar is passed over
             return
-        bar.stage("prepare", self.cfg.get("prepare_text", "Preparing the game files"))
+        bar.stage("prepare", self.cfg.get("prepare_text", "Preparando arquivos do jogo"))
         for n, step in enumerate(steps):
             self.tool(step[0], *[a.replace("{game}", game) for a in step[1:]])
             bar.at((n + 1) / len(steps))
@@ -200,7 +200,7 @@ class Run:
     def tool(self, script, *args):
         r = subprocess.run([self.py, os.path.join(self.toolsrc, script), *map(str, args)], env=self.env, capture_output=True, text=True)
         if r.returncode != 0:
-            raise Stop(f"Setup failed in {script}: " + (r.stderr or r.stdout).strip()[-300:])
+            raise Stop(f"A configuração falhou em {script}: " + (r.stderr or r.stdout).strip()[-300:])
         return r.stdout
 
     def patch(self, step, exe):
@@ -226,7 +226,7 @@ class Run:
         for lib in cfg.get("libs", []):
             src = find_ci(game, lib["file"])
             if not src:
-                raise Stop(f"The game folder is incomplete: {lib['file']} is missing.")
+                raise Stop(f"A pasta do jogo está incompleta: falta {lib['file']}.")
             if lib.get("rebase"):
                 moved = os.path.join(self.work, os.path.basename(lib["file"]))
                 self.tool("rebase_pe.py", src, moved, lib["rebase"])
@@ -261,9 +261,9 @@ class Run:
         cfg, out = self.cfg, self.out
         stamp = os.path.join(self.work, "lifted.ok")
         if os.path.exists(stamp):
-            bar.stage("analyse", "Reading the game's code")
+            bar.stage("analyse", "Analisando o código do jogo")
             bar.finish()
-            bar.stage("lift", "Translating the game's code")
+            bar.stage("lift", "Traduzindo o código do jogo")
             bar.finish()
             return
         shutil.rmtree(self.work, ignore_errors=True)
@@ -273,14 +273,14 @@ class Run:
         os.chmod(exe, 0o644)
         for step in patches(cfg, find_ci(game, cfg["exe"])):
             self.patch(step, exe)
-        bar.stage("analyse", "Reading the game's code")
+        bar.stage("analyse", "Analisando o código do jogo")
         items = self.items(game, exe)
         for n, it in enumerate(items):
             it["json"] = os.path.join(self.work, ("analysis" if it.get("main") else it["tag"]) + ".json")
             self.analysis(it["path"], it["json"])
             bar.at((n + 1) / len(items))
         bar.finish()
-        bar.stage("lift", "Translating the game's code")
+        bar.stage("lift", "Traduzindo o código do jogo")
         self.tool("lift.py", exe, items[0]["json"], out, *cfg.get("lift_args", []))
         bar.at(0.7)
         imgs = ["="]
@@ -303,11 +303,11 @@ class Run:
                *self.cfg.get("cc_args", []), "-I", os.path.join(self.setup, "runtime"), "-I", self.out, "-o", obj + ".tmp", src]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            raise Stop("Setup failed compiling the game: " + r.stderr.strip()[-300:])
+            raise Stop("Falha ao compilar o jogo: " + r.stderr.strip()[-300:])
         os.replace(obj + ".tmp", obj)
 
     def compile_all(self, bar):
-        bar.stage("compile", "Building the game for your Mac")
+        bar.stage("compile", "Compilando o jogo para o seu Mac")
         self.objdir = os.path.join(self.work, "obj")
         os.makedirs(self.objdir, exist_ok=True)
         extra = set(self.cfg.get("game_sources", []))  # more of the lift's output that is game code (Homeworld: macho_tab.c)
@@ -329,7 +329,7 @@ class Run:
         bar.finish()
 
     def link(self, game, bar):
-        bar.stage("link", "Putting it together")
+        bar.stage("link", "Montando o executável nativo")
         out = os.path.join(self.root, self.cfg.get("build_dir", "recomp"))   # two programs of one game: a folder each
         os.makedirs(out, exist_ok=True)
         objs = sorted(os.path.join(self.objdir, n) for n in os.listdir(self.objdir) if n.endswith(".o"))
@@ -341,7 +341,7 @@ class Run:
                "-undefined", "dynamic_lookup", "-install_name", "@rpath/libgame.dylib", "-o", target + ".tmp", "-filelist", lst]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            raise Stop("Setup failed linking the game: " + r.stderr.strip()[-300:])
+            raise Stop("Falha ao vincular o jogo: " + r.stderr.strip()[-300:])
         os.replace(target + ".tmp", target)
         shutil.copyfile(os.path.join(self.work, os.path.basename(self.cfg["exe"])), os.path.join(out, os.path.basename(self.cfg["exe"])))
         bar.finish()
@@ -352,7 +352,7 @@ class Run:
         {macos} are filled in; its "@progress <0..1> <text>" lines move the bar."""
         cfg = self.cfg
         bar.done += dict(STAGES)["analyse"] + dict(STAGES)["lift"]
-        bar.stage("compile", "Building the game for your Mac")
+        bar.stage("compile", "Compilando o jogo para o seu Mac")
         os.makedirs(self.work, exist_ok=True)
         fill = {"{game}": game, "{out}": os.path.join(self.root, cfg.get("build_dir", "recomp")), "{work}": self.work,
                 "{setup}": self.setup, "{llvm}": self.llvm, "{macos}": os.path.normpath(os.path.join(self.setup, "..", "..", "MacOS"))}
@@ -368,14 +368,14 @@ class Run:
             else:
                 tail = (tail + [line.rstrip()])[-6:]
         if p.wait() != 0:
-            raise Stop("Setup failed building the game: " + " ".join(tail)[-300:])
+            raise Stop("Falha ao compilar o jogo: " + " ".join(tail)[-300:])
         bar.finish()
-        bar.stage("link", "Putting it together")
+        bar.stage("link", "Montando o executável nativo")
         bar.finish()
 
     def art(self, game, bar):
         """The launch window's art, read from the player's own files. A plain title is fine if this can't be done."""
-        bar.stage("art", "Finishing up")
+        bar.stage("art", "Finalizando")
         step, helper = self.cfg.get("art"), self.cfg.get("art_helper")
         if step:
             try:
@@ -424,12 +424,12 @@ def main():
     bar = Bar()
     dest = os.path.join(a.root, "game-files")
     os.makedirs(a.root, exist_ok=True)
-    bar.stage("copy", "Bringing in the game files")
+    bar.stage("copy", "Copiando os arquivos do jogo")
     src = None
     if a.game:
         src = locate_game(a.game, cfg)
         if not src:
-            raise Stop(f"That folder doesn't have {cfg['exe']} in it.")
+            raise Stop(f"Esta pasta não contém {cfg['exe']}.")
         check_game(src, cfg)
     # the space setup takes: the build's, plus the game's when it comes from another disk (on the same disk the copy is an
     # APFS clone, which takes almost none). game.json's space_gb is the total for a copy from elsewhere.
@@ -440,7 +440,7 @@ def main():
     elif os.stat(src).st_dev == os.stat(a.root).st_dev:
         need = cfg.get("build_gb", max(2, need - folder_gb(src)))           # cloned
     if free_gb < need:
-        raise Stop(f"Setup needs about {need:.0f} GB free on your Mac. There's {free_gb:.1f} GB.")
+        raise Stop(f"A configuração precisa de cerca de {need:.0f} GB livres no Mac (disponível: {free_gb:.1f} GB).")
     if src:
         if os.path.realpath(src) != os.path.realpath(dest):
             copy_game(src, dest, bar)
@@ -460,7 +460,7 @@ def main():
     with open(os.path.join(a.root, cfg.get("build_dir", "recomp"), "ready.json"), "w") as f:
         json.dump(ready, f)
     shutil.rmtree(os.path.join(a.root, ".setup"), ignore_errors=True)
-    say(stage="done", pct=100, text="Ready")
+    say(stage="done", pct=100, text="Pronto")
 
 
 if __name__ == "__main__":
@@ -470,5 +470,5 @@ if __name__ == "__main__":
         say(stage="error", text=str(e))
         sys.exit(1)
     except Exception as e:
-        say(stage="error", text=f"Setup stopped unexpectedly: {e}")
+        say(stage="error", text=f"A configuração parou inesperadamente: {e}")
         raise

@@ -269,9 +269,12 @@ int w32_load(const char *exe_path)
     rt_w32(G_MEM, PEB_ADDR + 0x08, w32_image_base); rt_w32(G_MEM, PEB_ADDR + 0x18, w32_process_heap);
     uint32_t at = PARAMS_ADDR;
     w32_modname_a = at; put_str(&at, "C:\\Program Files\\Diablo II\\Game.exe");
-    {   /* the game's command line; DS_ARGS adds arguments (e.g. zonematch=true opens the multiplayer screens) */
+    {   /* the game's command line; DS_ARGS adds arguments; PT-BR translation layer enables -direct */
         char cl[1024]; const char *extra = getenv("DS_ARGS");
-        snprintf(cl, sizeof cl, "\"C:\\Program Files\\Diablo II\\Game.exe\"%s%s", extra ? " " : "", extra ? extra : "");
+        const char *lang = getenv("D2_LANG");
+        int need_direct = lang && !strcmp(lang, "pt-br") && (!extra || !strstr(extra, "-direct"));
+        snprintf(cl, sizeof cl, "\"C:\\Program Files\\Diablo II\\Game.exe\"%s%s%s",
+                 need_direct ? " -direct" : "", extra && *extra ? " " : "", extra ? extra : "");
         w32_cmdline_a = at; put_str(&at, cl);
     }
     w32_cmdline_w = at; at += 2 * (uint32_t)w32_mb_to_wide(1252, (const uint8_t *)GS(w32_cmdline_a), -1, (uint16_t *)GP(at), 512); at = (at + 3) & ~3u;

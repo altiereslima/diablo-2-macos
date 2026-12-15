@@ -84,6 +84,14 @@ for g in $(j dylibs); do mkdir -p "$A/Contents/Frameworks"; cp -a "$DEPS"/lib/$g
 echo "== setup files"
 R="$A/Contents/Resources/setup"; mkdir -p "$R/tools" "$R/runtime" "$R/lists"
 cp "$S/setup.py" "$S/game_tls.c" "$R/"; cp -R "$S/include" "$R/include"; cp "$HERE"/tools/*.py "$R/tools/"; cp "$HERE"/runtime/rt*.h "$R/runtime/"; cp "$TK" "$R/toolkit.tar.xz"
+if [ -d "$ROOT/assets/launcher" ]; then
+  mkdir -p "$A/Contents/Resources/launcher"
+  cp -R "$ROOT/assets/launcher/." "$A/Contents/Resources/launcher/"
+fi
+if [ -f "$ROOT/assets/pt-br.tar.xz" ]; then
+  mkdir -p "$A/Contents/Resources/pt-br"
+  tar -xJf "$ROOT/assets/pt-br.tar.xz" -C "$A/Contents/Resources/pt-br"
+fi
 RH=(); for f in $(j runtime_headers); do RH+=("$HERE/$f"); cp "$HERE/$f" "$R/runtime/"; done   # more headers the game's generated code includes (Homeworld: macho_tab.h)
 H="$(j art_helper)"; if [ -n "$H" ]; then mkdir -p "$R/bin"; clang -O2 -fobjc-arc -framework AppKit -framework CoreImage "$HERE/tools/$H" -o "$R/bin/$(basename "$H" .m)"; fi   # an art step's compiled half (the player's Mac has no SDK)
 CODE="$(cat "$HERE"/tools/*.py "$HERE"/runtime/rt*.h ${RH[@]+"${RH[@]}"} "$S"/include/* "$S/game_tls.c" | shasum -a 256 | cut -d' ' -f1)"
@@ -106,10 +114,13 @@ else
 fi
 if [ -n "${SUITE_APP:-}" ]; then [ -n "$NO_GAME" ] || python3 "$S/check_release.py" "$A" "$GAME" "$GJ"; exit 0; fi   # make_suite.sh does the rest
 echo "== icon and bundle"
-I="$(mktemp -d)"; clang -fobjc-arc -framework AppKit -framework CoreImage "$S/make_art.m" -I "$S" -o "$I/mk"; "$I/mk" icon "$(j style)" "$(j icon_label)" "$I/i.png"; mkdir "$I/i.iconset"
+I="$(mktemp -d)"; clang -fobjc-arc -framework AppKit -framework CoreImage -framework CoreText "$S/make_art.m" -I "$S" -o "$I/mk"
+DS_LAUNCHER_ASSETS="$ROOT/assets/launcher" "$I/mk" icon "$(j style)" "$(j icon_label)" "$I/i.png"; mkdir "$I/i.iconset"
 for n in 16 32 128 256 512; do sips -z $n $n "$I/i.png" --out "$I/i.iconset/icon_${n}x${n}.png" >/dev/null; sips -z $((n*2)) $((n*2)) "$I/i.png" --out "$I/i.iconset/icon_${n}x${n}@2x.png" >/dev/null; done
 iconutil -c icns "$I/i.iconset" -o "$A/Contents/Resources/icon.icns"
-"$I/mk" dmg "$(j style)" "$(j title)" "$REL/bg.png" 1; "$I/mk" dmg "$(j style)" "$(j title)" "$REL/bg@2x.png" 2; tiffutil -cathidpicheck "$REL/bg.png" "$REL/bg@2x.png" -out "$REL/background.tiff" 2>/dev/null; rm -f "${REL:?}/bg.png" "${REL:?}/bg@2x.png"; rm -rf "${I:?}"
+DS_LAUNCHER_ASSETS="$ROOT/assets/launcher" "$I/mk" dmg "$(j style)" "$(j title)" "$REL/bg.png" 1
+DS_LAUNCHER_ASSETS="$ROOT/assets/launcher" "$I/mk" dmg "$(j style)" "$(j title)" "$REL/bg@2x.png" 2
+tiffutil -cathidpicheck "$REL/bg.png" "$REL/bg@2x.png" -out "$REL/background.tiff" 2>/dev/null; rm -f "${REL:?}/bg.png" "${REL:?}/bg@2x.png"; rm -rf "${I:?}"
 cat > "$A/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -128,13 +139,13 @@ PLIST
 codesign --force --deep -s - "$A"; codesign -v "$A"
 echo "== packaging"
 "$HERE/.venv/bin/python" -c 'import dmgbuild' 2>/dev/null || "$HERE/.venv/bin/python" -m pip install -q dmgbuild   # (python -m pip: a moved clone's pip script points at the old place)
-D="$(mktemp -d)"; sed "s/@NAME@/$NAME/g" "$S/ReadMe.txt" > "$D/Read Me First.txt"
+D="$(mktemp -d)"; sed "s/@NAME@/$NAME/g" "$S/ReadMe.txt" > "$D/Leia Primeiro.txt"
 rm -f "${REL:?}/${SLUG:?}${ASSET_SUFFIX}.dmg" "${REL:?}/${SLUG:?}${ASSET_SUFFIX}.zip"
 cat > "$D/settings.py" <<PY
-files = ["$A", "$D/Read Me First.txt"]; symlinks = {"Applications": "/Applications"}; format = "UDZO"; filesystem = "HFS+"
+files = ["$A", "$D/Leia Primeiro.txt"]; symlinks = {"Applications": "/Applications"}; format = "UDZO"; filesystem = "HFS+"
 badge_icon = None; icon = "$A/Contents/Resources/icon.icns"; background = "$REL/background.tiff"; show_status_bar = False; show_tab_view = False; show_toolbar = False; show_pathbar = False; show_sidebar = False
 window_rect = ((200, 120), (660, 420)); default_view = "icon-view"; icon_size = 112; text_size = 13
-icon_locations = {"$NAME.app": (170, 230), "Applications": (490, 230), "Read Me First.txt": (330, 372)}
+icon_locations = {"$NAME.app": (170, 230), "Applications": (490, 230), "Leia Primeiro.txt": (330, 372)}
 PY
 "$HERE/.venv/bin/dmgbuild" -s "$D/settings.py" "$NAME" "$REL/$SLUG$ASSET_SUFFIX.dmg" 2>&1 | tail -1; rm -rf "${D:?}"
 (cd "$REL"; ditto -c -k --keepParent "$NAME.app" "$SLUG$ASSET_SUFFIX.zip")

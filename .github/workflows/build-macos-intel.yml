@@ -136,6 +136,17 @@ jobs:
           otool -L "$BIN"
           test -f "$REL/Diablo-II-intel.dmg"
           test -f "$REL/Diablo-II-intel.zip"
+          test -f "$APP/Contents/Resources/launcher/baal-blizzard.jpg"
+          test -f "$APP/Contents/Resources/launcher/fundo-capa.jpg"
+          test -f "$APP/Contents/Resources/launcher/capa.png"
+          test -f "$APP/Contents/Resources/launcher/Cinzel.ttf"
+          test -f "$APP/Contents/Resources/pt-br/data/local/lng/eng/string.tbl"
+          test -f "$APP/Contents/Resources/pt-br/data/local/lng/eng/expansionstring.tbl"
+          test -f "$APP/Contents/Resources/pt-br/data/local/lng/eng/patchstring.tbl"
+          test -f "$APP/Contents/Resources/pt-br/data/local/ui/eng/act1/A1L2.DC6"
+          PTBR_COUNT="$(find "$APP/Contents/Resources/pt-br/data" -type f | wc -l | tr -d ' ')"
+          echo "Bundled PT-BR files: $PTBR_COUNT"
+          test "$PTBR_COUNT" -ge 273
 
           # Smoke-test the bundled compiler, linker, standalone headers, and Python + Capstone
           SMOKE="$(mktemp -d)"

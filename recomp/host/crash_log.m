@@ -428,11 +428,11 @@ static NSWindow *crashlog_window(CrashLogPanel *p, NSString *heading, NSString *
     p.text = text; p.file = file; p.title = crashlog_title(heading, text);
     CGFloat W = 720, H = 620;
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, W, H) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-    w.releasedWhenClosed = NO; w.title = [CRASHLOG_GAME stringByAppendingString:@" crash log"]; p.window = w;
+    w.releasedWhenClosed = NO; w.title = [CRASHLOG_GAME stringByAppendingString:@" — registro de erro"]; p.window = w;
     w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     NSView *v = w.contentView;
     [v addSubview:crashlog_label(heading, [NSFont boldSystemFontOfSize:17], NSColor.labelColor, NSMakeRect(24, H - 46, W - 48, 24))];
-    [v addSubview:crashlog_label(@"This is the crash log that was saved: the game, the error, and the report macOS wrote for this crash, with every thread. Nothing personal is in it: no name, no files, no game media.",
+    [v addSubview:crashlog_label(@"Este é o registro de erro salvo: o jogo, a falha e o relatório técnico do macOS com todas as threads. Nenhum dado pessoal está incluído: sem nome, sem arquivos, sem mídia do jogo.",
                                  [NSFont systemFontOfSize:12.5], NSColor.secondaryLabelColor, NSMakeRect(24, H - 86, W - 48, 36))];
     NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 116, W - 48, H - 214)];
     sv.hasVerticalScroller = YES; sv.borderType = NSBezelBorder;
@@ -440,12 +440,12 @@ static NSWindow *crashlog_window(CrashLogPanel *p, NSString *heading, NSString *
     tv.editable = NO; tv.selectable = YES; tv.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
     tv.textContainerInset = NSMakeSize(6, 6); tv.string = text; tv.autoresizingMask = NSViewWidthSizable; sv.documentView = tv;
     [v addSubview:sv];
-    [v addSubview:crashlog_label(@"Send report copies the whole report to your clipboard and opens a GitHub page with its start filled in: paste the rest there, read it, and choose whether to submit it. Nothing is sent before that.",
+    [v addSubview:crashlog_label(@"Enviar relatório copia o texto completo para a área de transferência e abre uma página no GitHub preenchida: revise e decida se deseja enviar. Nada é enviado automaticamente.",
                                  [NSFont systemFontOfSize:11], NSColor.secondaryLabelColor, NSMakeRect(24, 64, W - 48, 32))];
-    [v addSubview:crashlog_button(@"Copy", p, @selector(copyText:), NSMakeRect(20, 16, 90, 32))];
-    if (file) [v addSubview:crashlog_button(@"Show the file", p, @selector(showFile:), NSMakeRect(112, 16, 130, 32))];
-    NSButton *close = crashlog_button(@"Close", p, @selector(close:), NSMakeRect(W - 268, 16, 100, 32)); close.keyEquivalent = @"\033";
-    NSButton *send = crashlog_button(@"Send report…", p, @selector(send:), NSMakeRect(W - 166, 16, 146, 32)); send.keyEquivalent = @"\r";
+    [v addSubview:crashlog_button(@"Copiar", p, @selector(copyText:), NSMakeRect(20, 16, 90, 32))];
+    if (file) [v addSubview:crashlog_button(@"Mostrar arquivo", p, @selector(showFile:), NSMakeRect(112, 16, 138, 32))];
+    NSButton *close = crashlog_button(@"Fechar", p, @selector(close:), NSMakeRect(W - 280, 16, 100, 32)); close.keyEquivalent = @"\033";
+    NSButton *send = crashlog_button(@"Enviar relatório…", p, @selector(send:), NSMakeRect(W - 178, 16, 158, 32)); send.keyEquivalent = @"\r";
     [v addSubview:close]; [v addSubview:send];
     return w;
 }
@@ -474,8 +474,9 @@ static BOOL crashlog_enabled(NSString *data)
 /* The notice's title with this game's name (older notices named Dungeon Siege in every port). */
 static NSString *crashlog_heading(NSString *title)
 {
-    BOOL last = [title hasPrefix:@"Last time"], hang = [title containsString:@"responding"];
-    return [NSString stringWithFormat:@"%@%@ %@", last ? @"Last time, " : @"", CRASHLOG_GAME, hang ? @"stopped responding." : @"stopped unexpectedly."];
+    BOOL last = [title hasPrefix:@"Last time"] || [title hasPrefix:@"Na última"];
+    BOOL hang = [title containsString:@"responding"] || [title containsString:@"responder"];
+    return [NSString stringWithFormat:@"%@%@ %@", last ? @"Na última execução, " : @"", CRASHLOG_GAME, hang ? @"parou de responder." : @"foi encerrado inesperadamente."];
 }
 /* Shows a crash: the short log, saved, in its window. Returns the saved file (nil if it could not be written). */
 static NSString *crashlog_show(NSString *title, NSString *report)
@@ -485,7 +486,7 @@ static NSString *crashlog_show(NSString *title, NSString *report)
     if (!full) full = [NSString stringWithContentsOfFile:report encoding:NSISOLatin1StringEncoding error:nil];
     NSDate *when = [NSFileManager.defaultManager attributesOfItemAtPath:report error:nil].fileModificationDate ?: [NSDate date];
     BOOL signal = [full containsString:@"crashed:"] || [full containsString:@"(abort)"];
-    NSString *ips = signal && [title hasPrefix:@"Last time"] ? crashlog_ips_path(@(getprogname()), 0, [when dateByAddingTimeInterval:-30]) : nil;   /* (written after the program ended) */
+    NSString *ips = signal && ([title hasPrefix:@"Last time"] || [title hasPrefix:@"Na última"]) ? crashlog_ips_path(@(getprogname()), 0, [when dateByAddingTimeInterval:-30]) : nil;   /* (written after the program ended) */
     NSArray *r = crashlog_report(@(DS_BUILD), crashlog_options(data), heading, full, ips ? crashlog_apple_text(ips, @(DS_BUILD)) : nil, nil);
     BOOL hang = [report.lastPathComponent hasPrefix:@"hang-"];
     NSString *file = crashlog_save(r[0], data, hang ? @"hang" : @"crash");
@@ -544,7 +545,7 @@ static void crashlog_watch_report(pid_t pid, NSString *name, NSDate *since, NSSt
     for (int k = 0, tries = signal ? 40 : 6; k < tries && !(ips = crashlog_ips_path(name, pid, since)); k++) usleep(500000);
     if (!ips && !runtime) return;                                     /* ended normally */
     BOOL hang = [runtime.lastPathComponent hasPrefix:@"hang-"];
-    NSString *heading = [NSString stringWithFormat:@"%@ %@", CRASHLOG_GAME, hang && !ips ? @"stopped responding." : @"stopped unexpectedly."];
+    NSString *heading = [NSString stringWithFormat:@"%@ %@", CRASHLOG_GAME, hang && !ips ? @"parou de responder." : @"foi encerrado inesperadamente."];
     NSArray<NSString *> *logLines = log.length ? [([NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @"") componentsSeparatedByString:@"\n"] : nil;
     NSArray *r = crashlog_report(build.length ? build : @(DS_BUILD), options, heading, full, ips ? crashlog_apple_text(ips, build) : nil, logLines);
     NSString *file = crashlog_save(r[0], data, hang && !ips ? @"hang" : @"crash");
@@ -583,7 +584,7 @@ static void crashlog_init(const char *data)
 static void show_report_alert(NSString *title, NSString *path)
 {
     if (!crashlog_enabled(crashlog_data(path))) show_report_alert_plain(title, path);
-    else if (crashlog_watching && ![title hasPrefix:@"Last time"]) return;   /* this run's crash: the watcher shows it once the game has ended */
+    else if (crashlog_watching && ![title hasPrefix:@"Last time"] && ![title hasPrefix:@"Na última"]) return;   /* this run's crash: the watcher shows it once the game has ended */
     else crashlog_show(title, path);
 }
 /* The game ended with a Windows exception code (0xC0000005...) or a fault without a runtime report of its own this

@@ -34,9 +34,31 @@ int d2wide_shift(float x0)                                            /* how far
 static int menus;
 int d2wide_menu_shift(void) { return menus && d2wide_width() ? (d2wide_width() - 800) / 2 : 0; }
 extern int w32_cursor_limit_w;                                          /* user32.c */
+static volatile int ground_labels_pause_suppress;
+void d2_ground_labels_release_for_escape(void)
+{
+    const char *e = getenv("D2_SHOW_GROUND_ITEMS");
+    if (!e || strcmp(e, "1") != 0 || !G_MEM) return;
+    ground_labels_pause_suppress = 12;                                  /* ~12 frames grace so Escape opens pause */
+    if (rt_r32(G_MEM, 0x7a6a70) != 0) rt_w32(G_MEM, 0x7a27c0 + 13 * 4, 0);
+}
+static void d2_ground_labels_tick(void)
+{
+    static int enabled = -1;
+    if (enabled < 0) { const char *e = getenv("D2_SHOW_GROUND_ITEMS"); enabled = e && !strcmp(e, "1"); }
+    if (!enabled || !G_MEM) return;
+    if (ground_labels_pause_suppress > 0) { ground_labels_pause_suppress--; return; }
+    if (rt_r32(G_MEM, 0x7a6a70) == 0) return;                           /* not in game */
+    /* Keep ground item labels visible while exploring (not in pause, NPC dialog, chat, or modals) */
+    uint32_t paused = rt_r32(G_MEM, 0x7a27c0 + 9 * 4);
+    uint32_t npc = rt_r32(G_MEM, 0x7a27c0 + 8 * 4);
+    uint32_t chat = rt_r32(G_MEM, 0x7a27c0 + 5 * 4);
+    if (!paused && !npc && !chat) rt_w32(G_MEM, 0x7a27c0 + 13 * 4, 1);
+}
 void d2wide_frame(void)                                               /* each presented frame */
 {
     inside = 0;                                                       /* no mark left open */
+    d2_ground_labels_tick();
     if (!d2wide_width()) return;
     menus = rt_r32(G_MEM, 0x7a6a70) == 0;                              /* no player unit: not in a game */
     w32_cursor_limit_w = menus ? 800 : 0;

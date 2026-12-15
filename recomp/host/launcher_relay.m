@@ -75,7 +75,7 @@ static NSString *rl_hash(NSString *pw)
     return s;
 }
 static BOOL rl_public(void) { return [rv(rlList) isEqualToString:@"public"]; }
-static NSString *rl_room_name(void) { NSString *n = rl_trim(rv(rlName)); return n.length ? n : [RELAY_TITLE stringByAppendingString:@" game"]; }
+static NSString *rl_room_name(void) { NSString *n = rl_trim(rv(rlName)); return n.length ? n : [@"Partida de " stringByAppendingString:RELAY_TITLE]; }
 
 /* Find a Game: the relay's public rooms of this build, each @{code, players, max, locked, name}; nil and *err if the
  * relay can't be asked. Blocks for a few seconds at most (run off the main thread). */
@@ -90,14 +90,14 @@ static NSArray<NSDictionary *> *rl_rooms_fetch(NSString *addr, NSString *build, 
 #else
     hint.ai_socktype = SOCK_STREAM;
 #endif
-    if (getaddrinfo(host.UTF8String, port.UTF8String, &hint, &res) || !res) { *err = [NSString stringWithFormat:@"Can't find the server %@.", host]; return nil; }
+    if (getaddrinfo(host.UTF8String, port.UTF8String, &hint, &res) || !res) { *err = [NSString stringWithFormat:@"Não foi possível encontrar o servidor %@.", host]; return nil; }
     int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (fd < 0) { freeaddrinfo(res); *err = @"Can't open a connection."; return nil; }
+    if (fd < 0) { freeaddrinfo(res); *err = @"Não foi possível abrir a conexão."; return nil; }
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     int rc = connect(fd, res->ai_addr, res->ai_addrlen); freeaddrinfo(res);
     struct pollfd pf = {fd, POLLOUT, 0};
     if (rc < 0 && (errno != EINPROGRESS || poll(&pf, 1, 4000) != 1 || (pf.revents & (POLLERR | POLLHUP)))) {
-        close(fd); *err = [NSString stringWithFormat:@"Can't reach the server %@.", addr]; return nil; }
+        close(fd); *err = [NSString stringWithFormat:@"Não foi possível alcançar o servidor %@.", addr]; return nil; }
     NSString *text = [NSString stringWithFormat:@"%@ list %@", RELAY_MAGIC, build];
     uint8_t ans[4200]; ssize_t n = -1; NSData *body = nil; NSString *refused = nil;
     BOOL (^wait_in)(int) = ^BOOL(int ms) { struct pollfd q = {fd, POLLIN, 0}; return poll(&q, 1, ms) == 1; };
@@ -127,8 +127,8 @@ static NSArray<NSDictionary *> *rl_rooms_fetch(NSString *addr, NSString *build, 
     }
 #endif
     close(fd);
-    if (refused) { *err = [refused hasPrefix:@"version"] ? @"That server is another kind of relay (or an older one without a room list)." : refused; return nil; }
-    if (!body) { *err = [NSString stringWithFormat:@"The server %@ didn't answer.", addr]; return nil; }
+    if (refused) { *err = [refused hasPrefix:@"version"] ? @"Esse servidor é outro tipo de relay (ou uma versão antiga sem lista de salas)." : refused; return nil; }
+    if (!body) { *err = [NSString stringWithFormat:@"O servidor %@ não respondeu.", addr]; return nil; }
     NSMutableArray *rooms = [NSMutableArray array];
     for (NSString *l in [[[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"]) {
         NSArray *f = [l componentsSeparatedByString:@"\t"]; if (f.count < 5 || !valid_code(f[0])) continue;
@@ -142,17 +142,17 @@ static void rl_refresh(void)
 {
     if (!rlAddr) return;
     NSString *addr = rl_address(rv(rlAddr));
-    rlAddr.choices = one(rv(rlAddr), addr.length ? addr : @"(none)", @"The relay's address: name.fly.dev, or host:port · press to paste");
+    rlAddr.choices = one(rv(rlAddr), addr.length ? addr : @"(nenhum)", @"Endereço do relay: nome.fly.dev ou host:porta · clique para colar");
     if (!valid_code(canon(rv(rlHostCode)))) rlHostCode.choices = one(new_code(), @"", @"");
-    if (!rl_join()) rlCode.choices = one(@"", pretty(canon(rv(rlHostCode))), @"Friends join with this code · press for a new one");
+    if (!rl_join()) rlCode.choices = one(@"", pretty(canon(rv(rlHostCode))), @"Amigos entram com este código · clique para gerar outro");
     else {
         NSString *j = canon(rv(rlJoinCode));
-        rlCode.choices = one(@"", j.length ? pretty(j) : @"(none)", @"The host's room code · press to type it, or Find a Game");
+        rlCode.choices = one(@"", j.length ? pretty(j) : @"(nenhum)", @"Código da sala do anfitrião · clique para digitar ou use Buscar Partida");
     }
-    rlFind.choices = one(@"", @"Find a Game", @"Public games on this server · press to look");
-    rlName.choices = one(rv(rlName), rl_room_name(), @"What Find a Game shows · press to change it");
-    rlPass.choices = one(rv(rlPass), rv(rlPass).length ? @"Password Set" : @"No Password", rv(rlPass).length ? @"Friends type it to join · press to change or clear" : @"Anyone with the code joins · press to set one");
-    rlJoinPw.choices = one(rv(rlJoinPw), rv(rlJoinPw).length ? @"Password Given" : @"No Password", rv(rlJoinPw).length ? @"The room's password · press to change or clear" : @"Only for a room with one · press to type it");
+    rlFind.choices = one(@"", @"Buscar Partida", @"Partidas públicas neste servidor · clique para procurar");
+    rlName.choices = one(rv(rlName), rl_room_name(), @"Nome exibido em Buscar Partida · clique para alterar");
+    rlPass.choices = one(rv(rlPass), rv(rlPass).length ? @"Com senha" : @"Sem senha", rv(rlPass).length ? @"Amigos digitam para entrar · clique para alterar ou limpar" : @"Qualquer pessoa com o código entra · clique para definir");
+    rlJoinPw.choices = one(rv(rlJoinPw), rv(rlJoinPw).length ? @"Senha informada" : @"Sem senha", rv(rlJoinPw).length ? @"Senha da sala · clique para alterar ou limpar" : @"Somente para salas com senha · clique para digitar");
     for (DSRow *r in @[rlAddr, rlCode, rlFind, rlName, rlPass, rlJoinPw]) r.index = 0;
     rlView.needsDisplay = YES;
 }
@@ -171,7 +171,7 @@ static NSArray<NSString *> *rl_ask(NSString *title, NSString *info, NSArray<NSAr
         t.stringValue = f[1] ?: @""; t.placeholderString = f[2]; [box addSubview:t]; [tfs addObject:t];
     }
     for (NSUInteger k = 0; k + 1 < tfs.count; k++) tfs[k].nextKeyView = tfs[k + 1];
-    a.accessoryView = box; [a addButtonWithTitle:@"Save"]; [a addButtonWithTitle:@"Cancel"]; [a layout]; a.window.initialFirstResponder = tfs.firstObject;
+    a.accessoryView = box; [a addButtonWithTitle:@"Salvar"]; [a addButtonWithTitle:@"Cancelar"]; [a layout]; a.window.initialFirstResponder = tfs.firstObject;
     if ([a runModal] != NSAlertFirstButtonReturn) return nil;
     NSMutableArray *out = [NSMutableArray array]; for (NSTextField *t in tfs) [out addObject:rl_trim(t.stringValue)];
     return out;
@@ -182,83 +182,83 @@ static NSArray<DSRow *> *rl_rows(NSDictionary *saved, NSMutableDictionary<NSStri
 {
     rlMode = mode; rlGameDir = game_dir;
     BOOL (^on)(void) = ^BOOL { return rl_on(); };
-    rlAddr = [DSRow new]; rlAddr.title = @"Server"; rlAddr.choices = one(saved[@"relay_addr"] ?: @"", @"", @""); rlAddr.shown = on;
-    rlRole = [DSRow new]; rlRole.title = @"Room";
-    rlRole.choices = @[@{@"value": @"host", @"label": @"Host a Room", @"note": RELAY_HOST_NOTE},
-                       @{@"value": @"join", @"label": @"Join a Room", @"note": RELAY_JOIN_NOTE}];
+    rlAddr = [DSRow new]; rlAddr.title = @"Servidor"; rlAddr.choices = one(saved[@"relay_addr"] ?: @"", @"", @""); rlAddr.shown = on;
+    rlRole = [DSRow new]; rlRole.title = @"Sala";
+    rlRole.choices = @[@{@"value": @"host", @"label": @"Criar Sala", @"note": RELAY_HOST_NOTE},
+                       @{@"value": @"join", @"label": @"Entrar em Sala", @"note": RELAY_JOIN_NOTE}];
     rlRole.index = [saved[@"relay_role"] isEqual:@"join"] ? 1 : 0; rlRole.shown = on;
-    rlCode = [DSRow new]; rlCode.title = @"Room Code"; rlCode.choices = one(@"", @"", @""); rlCode.shown = on;
+    rlCode = [DSRow new]; rlCode.title = @"Código da Sala"; rlCode.choices = one(@"", @"", @""); rlCode.shown = on;
     rlHostCode = [DSRow new]; rlHostCode.choices = one(valid_code(canon(saved[@"host_code"])) ? canon(saved[@"host_code"]) : new_code(), @"", @"");
     rlJoinCode = [DSRow new]; rlJoinCode.choices = one(saved[@"join_code"] ?: @"", @"", @"");
     BOOL (^hosting)(void) = ^BOOL { return rl_on() && !rl_join(); };
-    rlFind = [DSRow new]; rlFind.title = @"Find a Game"; rlFind.choices = one(@"", @"", @""); rlFind.shown = ^BOOL { return rl_on() && rl_join(); };
-    rlList = [DSRow new]; rlList.title = @"Listing";
-    rlList.choices = @[@{@"value": @"private", @"label": @"Private", @"note": @"Only friends you give the code to can join"},
-                       @{@"value": @"public", @"label": @"Public", @"note": @"Listed under Find a Game for everyone on this server"}];
+    rlFind = [DSRow new]; rlFind.title = @"Buscar Partida"; rlFind.choices = one(@"", @"", @""); rlFind.shown = ^BOOL { return rl_on() && rl_join(); };
+    rlList = [DSRow new]; rlList.title = @"Visibilidade";
+    rlList.choices = @[@{@"value": @"private", @"label": @"Privada", @"note": @"Somente amigos com o código podem entrar"},
+                       @{@"value": @"public", @"label": @"Pública", @"note": @"Listada em Buscar Partida para todos no servidor"}];
     rlList.index = [saved[@"relay_listing"] isEqual:@"public"] ? 1 : 0; rlList.shown = hosting;
-    rlName = [DSRow new]; rlName.title = @"Room Name"; rlName.choices = one(saved[@"relay_name"] ?: @"", @"", @"");
+    rlName = [DSRow new]; rlName.title = @"Nome da Sala"; rlName.choices = one(saved[@"relay_name"] ?: @"", @"", @"");
     rlName.shown = ^BOOL { return rl_on() && !rl_join() && rl_public(); };
-    rlPass = [DSRow new]; rlPass.title = @"Password"; rlPass.choices = one(saved[@"relay_pass"] ?: @"", @"", @""); rlPass.shown = hosting;
+    rlPass = [DSRow new]; rlPass.title = @"Senha"; rlPass.choices = one(saved[@"relay_pass"] ?: @"", @"", @""); rlPass.shown = hosting;
     rows[@"relay_role"] = rlRole; rows[@"relay_addr"] = rlAddr; rows[@"host_code"] = rlHostCode; rows[@"join_code"] = rlJoinCode;
-    rlJoinPw = [DSRow new]; rlJoinPw.title = @"Password"; rlJoinPw.choices = one(saved[@"join_pass"] ?: @"", @"", @""); rlJoinPw.shown = ^BOOL { return rl_on() && rl_join(); };
+    rlJoinPw = [DSRow new]; rlJoinPw.title = @"Senha"; rlJoinPw.choices = one(saved[@"join_pass"] ?: @"", @"", @""); rlJoinPw.shown = ^BOOL { return rl_on() && rl_join(); };
     rows[@"relay_listing"] = rlList; rows[@"relay_name"] = rlName; rows[@"relay_pass"] = rlPass; rows[@"join_pass"] = rlJoinPw;   /* (passwords: their hashes only) */
 
     rlAddr.activate = ^{
-        NSArray *got = rl_ask(@"Server Address", @"The relay everyone in the room uses, as whoever runs it gives it: name.fly.dev, or host:port (an Edgegap relay's address has its :port). Paste it with ⌘V.",
-                              @[@[@"Server", rv(rlAddr), @"name.fly.dev or host:port", @NO]]);
+        NSArray *got = rl_ask(@"Endereço do Servidor", @"Endereço do relay usado pela sala: nome.fly.dev ou host:porta. Cole com ⌘V.",
+                              @[@[@"Servidor", rv(rlAddr), @"nome.fly.dev ou host:porta", @NO]]);
         if (got) { rlAddr.choices = one(got[0], @"", @""); rl_refresh(); }
     };
     rlCode.activate = ^{
         if (!rl_join()) { rlHostCode.choices = one(new_code(), @"", @""); rl_refresh(); return; }
-        NSArray *got = rl_ask(@"Room Code", @"The code the host gave you, like K7Q-M4P.", @[@[@"Room code", pretty(canon(rv(rlJoinCode))), @"K7Q-M4P", @NO]]);
+        NSArray *got = rl_ask(@"Código da Sala", @"Digite o código informado pelo anfitrião, como K7Q-M4P.", @[@[@"Código da sala", pretty(canon(rv(rlJoinCode))), @"K7Q-M4P", @NO]]);
         if (got) { rlJoinCode.choices = one(canon(got[0]), @"", @""); rl_refresh(); }
     };
     rlName.activate = ^{
-        NSArray *got = rl_ask(@"Room Name", @"What everyone sees under Find a Game. Up to 32 letters.", @[@[@"Room name", rl_room_name(), [RELAY_TITLE stringByAppendingString:@" game"], @NO]]);
+        NSArray *got = rl_ask(@"Nome da Sala", @"Nome exibido para todos em Buscar Partida (até 32 caracteres).", @[@[@"Nome da sala", rl_room_name(), [@"Partida de " stringByAppendingString:RELAY_TITLE], @NO]]);
         if (got) { NSString *n = got[0]; if (n.length > 32) n = [n substringToIndex:32]; rlName.choices = one(n, @"", @""); rl_refresh(); }
     };
     rlPass.activate = ^{
-        NSArray *got = rl_ask(@"Room Password", @"Friends type this to join your room. Leave it empty for none. Only a scrambled form of it is kept, on this Mac and at the server.",
-                              @[@[@"Password", @"", rv(rlPass).length ? @"(set: type a new one, or leave empty to clear)" : @"(none)", @YES]]);
+        NSArray *got = rl_ask(@"Senha da Sala", @"Amigos digitam esta senha para entrar. Deixe em branco para remover. Apenas um hash é armazenado.",
+                              @[@[@"Senha", @"", rv(rlPass).length ? @"(definida: digite outra ou deixe em branco para limpar)" : @"(nenhuma)", @YES]]);
         if (got) { NSString *pw = got[0]; rlPass.choices = one(pw.length ? rl_hash(pw) : @"", @"", @""); rl_refresh(); }
     };
     rlJoinPw.activate = ^{
-        NSArray *got = rl_ask(@"Room Password", @"The password the host gave you, for a room that has one. Leave it empty for none.", @[@[@"Password", @"", @"", @YES]]);
+        NSArray *got = rl_ask(@"Senha da Sala", @"Senha informada pelo anfitrião, se a sala exigir uma. Deixe em branco se não houver.", @[@[@"Senha", @"", @"", @YES]]);
         if (got) { NSString *pw = got[0]; rlJoinPw.choices = one(pw.length ? rl_hash(pw) : @"", @"", @""); rl_refresh(); }
     };
     rlFind.activate = ^{
         NSString *addr = rl_address(rv(rlAddr));
-        if (!addr.length) { NSAlert *a = [NSAlert new]; a.messageText = @"Find a Game"; a.informativeText = @"Paste the server's address first: Multiplayer, Server."; [a runModal]; return; }
+        if (!addr.length) { NSAlert *a = [NSAlert new]; a.messageText = @"Buscar Partida"; a.informativeText = @"Cole o endereço do servidor primeiro em Multijogador → Servidor."; [a runModal]; return; }
         for (;;) {
             __block NSArray *rooms = nil; __block NSString *err = nil; NSString *build = rl_build_id();
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ NSString *e = nil; rooms = rl_rooms_fetch(addr, build, &e); err = e; dispatch_semaphore_signal(done); });
             while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW)) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-            NSAlert *a = [NSAlert new]; a.messageText = @"Find a Game";
+            NSAlert *a = [NSAlert new]; a.messageText = @"Buscar Partida";
             NSPopUpButton *pick = nil;
-            if (!rooms) a.informativeText = err ?: @"The server didn't answer.";
-            else if (!rooms.count) a.informativeText = [NSString stringWithFormat:@"No public games on %@ right now. A host chooses Listing: Public; or join with a code from a friend.", addr];
+            if (!rooms) a.informativeText = err ?: @"O servidor não respondeu.";
+            else if (!rooms.count) a.informativeText = [NSString stringWithFormat:@"Nenhuma partida pública em %@ no momento. O anfitrião pode escolher Visibilidade: Pública, ou entre com um código.", addr];
             else {
-                a.informativeText = [NSString stringWithFormat:@"Public games on %@:", addr];
+                a.informativeText = [NSString stringWithFormat:@"Partidas públicas em %@:", addr];
                 pick = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 340, 26) pullsDown:NO];
                 for (NSDictionary *r in rooms)
-                    [pick addItemWithTitle:[NSString stringWithFormat:@"%@ · %@ of %@ players%@ · %@", r[@"name"], r[@"players"], r[@"max"], [r[@"locked"] boolValue] ? @" · password" : @"", pretty(r[@"code"])]];
+                    [pick addItemWithTitle:[NSString stringWithFormat:@"%@ · %@ de %@ jogadores%@ · %@", r[@"name"], r[@"players"], r[@"max"], [r[@"locked"] boolValue] ? @" · senha" : @"", pretty(r[@"code"])]];
                 a.accessoryView = pick;
             }
-            if (pick) [a addButtonWithTitle:@"Join"];
-            [a addButtonWithTitle:@"Look Again"]; [a addButtonWithTitle:@"Cancel"];
+            if (pick) [a addButtonWithTitle:@"Entrar"];
+            [a addButtonWithTitle:@"Atualizar"]; [a addButtonWithTitle:@"Cancelar"];
             NSModalResponse r = [a runModal];
             if (pick && r == NSAlertFirstButtonReturn) {
                 NSDictionary *room = rooms[(NSUInteger)pick.indexOfSelectedItem];
                 NSString *hash = nil;
                 if ([room[@"locked"] boolValue]) {
-                    NSArray *got = rl_ask(@"Password", [NSString stringWithFormat:@"%@ has a password. The host can tell you it.", room[@"name"]], @[@[@"Password", @"", @"", @YES]]);
+                    NSArray *got = rl_ask(@"Senha", [NSString stringWithFormat:@"%@ exige senha. Peça ao anfitrião.", room[@"name"]], @[@[@"Senha", @"", @"", @YES]]);
                     if (!got) return;
                     hash = rl_hash(got[0]);
                 }
                 rlJoinCode.choices = one(room[@"code"], @"", @""); rlJoinPw.choices = one(hash ?: @"", @"", @""); rl_refresh(); return;
             }
-            if (r == (pick ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn)) continue;   /* Look Again */
+            if (r == (pick ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn)) continue;   /* Atualizar */
             return;
         }
     };
@@ -279,16 +279,16 @@ static NSString *rl_last_error(NSString *data)
     NSString *t = [NSString stringWithContentsOfFile:[data stringByAppendingPathComponent:@"relay-status.txt"] encoding:NSUTF8StringEncoding error:nil];
     if (![t containsString:@"state=error"]) return nil;
     for (NSString *l in [t componentsSeparatedByString:@"\n"]) if ([l hasPrefix:@"message="]) return [l substringFromIndex:8];
-    return @"something went wrong";
+    return @"algo deu errado";
 }
 
 /* the Multiplayer tile's line */
 static NSString *rl_summary(void)
 {
-    NSString *addr = rl_address(rv(rlAddr)); if (!addr.length) addr = @"no server yet";
-    if (!rl_join()) return [NSString stringWithFormat:@"Online server · %@ · Host %@ room %@%@", addr, rl_public() ? @"public" : @"private", pretty(canon(rv(rlHostCode))), rv(rlPass).length ? @" · password" : @""];
+    NSString *addr = rl_address(rv(rlAddr)); if (!addr.length) addr = @"sem servidor";
+    if (!rl_join()) return [NSString stringWithFormat:@"Servidor online · %@ · Criar sala %@ %@%@", addr, rl_public() ? @"pública" : @"privada", pretty(canon(rv(rlHostCode))), rv(rlPass).length ? @" · senha" : @""];
     NSString *j = canon(rv(rlJoinCode));
-    return [NSString stringWithFormat:@"Online server · %@ · Join %@", addr, j.length ? [@"room " stringByAppendingString:pretty(j)] : @"(no code yet)"];
+    return [NSString stringWithFormat:@"Servidor online · %@ · Entrar %@", addr, j.length ? [@"sala " stringByAppendingString:pretty(j)] : @"(sem código)"];
 }
 
 /* Play: nil, or what is wrong with the Online Server rows */
@@ -296,13 +296,13 @@ static NSString *rl_check(void)
 {
     if (!rl_on()) return nil;
     NSString *addr = rl_address(rv(rlAddr));
-    if (!addr.length) return @"Paste the relay's address: Multiplayer, Server.";
+    if (!addr.length) return @"Cole o endereço do relay em Multijogador → Servidor.";
     NSArray *hp = [addr componentsSeparatedByString:@":"];
-    if (hp.count > 2 || (hp.count == 2 && ([hp[1] integerValue] < 1 || [hp[1] integerValue] > 65535))) return @"That address isn't one: name.fly.dev, or host:port.";
+    if (hp.count > 2 || (hp.count == 2 && ([hp[1] integerValue] < 1 || [hp[1] integerValue] > 65535))) return @"Endereço inválido: use nome.fly.dev ou host:porta.";
     if (!rl_join()) return nil;
     NSString *code = canon(rv(rlJoinCode));
-    if (!code.length) return @"Pick a game under Find a Game, or type the host's room code: Multiplayer, Room Code.";
-    if (!valid_code(code)) return [NSString stringWithFormat:@"A room code is %d letters and digits (no vowels, and no 0, 1 or 5), like K7Q-M4P.", CODE_LEN];
+    if (!code.length) return @"Escolha uma partida em Buscar Partida ou digite o código da sala.";
+    if (!valid_code(code)) return [NSString stringWithFormat:@"O código da sala tem %d letras e dígitos (sem vogais e sem 0, 1 ou 5), como K7Q-M4P.", CODE_LEN];
     return nil;
 }
 
@@ -311,7 +311,7 @@ static void rl_play(NSWindow *w, void (^go)(void))
 {
     (void)w;
     NSString *bad = rl_check();
-    if (bad) { NSAlert *a = [NSAlert new]; a.messageText = @"Online Server"; a.informativeText = bad; [a runModal]; return; }
+    if (bad) { NSAlert *a = [NSAlert new]; a.messageText = @"Servidor Online"; a.informativeText = bad; [a runModal]; return; }
     go();
 }
 
