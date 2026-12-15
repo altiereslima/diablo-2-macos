@@ -288,13 +288,22 @@ static void *peek_thread(void *arg)
     for (int tick = 0;; tick++) {
         for (int k = 0; k < nwatch; k++) {
             uint32_t v; memcpy(&v, G_MEM + watch_at[k], 4); if (v == watch_v[k]) continue;
-            mach_port_t th = pthread_mach_thread_np(game_pt); arm_thread_state64_t st; mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
+            mach_port_t th = pthread_mach_thread_np(game_pt);
             uintptr_t pcs[64]; int npc = 0;   /* only raw reads while the game thread is stopped: it may hold a lock dladdr needs */
             thread_suspend(th);
+#if defined(__aarch64__)
+            arm_thread_state64_t st; mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
             if (!thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&st, &n)) {
                 uintptr_t fp = (uintptr_t)arm_thread_state64_get_fp(st); pcs[npc++] = (uintptr_t)arm_thread_state64_get_pc(st);
                 while (npc < 64 && fp && !(fp & 7)) { uintptr_t *f = (uintptr_t *)fp; if (!f[1]) break; pcs[npc++] = f[1]; fp = f[0]; }
             }
+#elif defined(__x86_64__)
+            x86_thread_state64_t st; mach_msg_type_number_t n = x86_THREAD_STATE64_COUNT;
+            if (!thread_get_state(th, x86_THREAD_STATE64, (thread_state_t)&st, &n)) {
+                uintptr_t fp = (uintptr_t)st.__rbp; pcs[npc++] = (uintptr_t)st.__rip;
+                while (npc < 64 && fp && !(fp & 7)) { uintptr_t *f = (uintptr_t *)fp; if (!f[1]) break; pcs[npc++] = f[1]; fp = f[0]; }
+            }
+#endif
             thread_resume(th);
             fprintf(stderr, "Diablo2Native: watch %08x: 0x%08x -> 0x%08x in", watch_at[k], watch_v[k], v); const char *last = "";
             for (int d = 0; d < npc; d++) { Dl_info di = {0}; dladdr((void *)pcs[d], &di); const char *nm = di.dli_sname ? di.dli_sname : "?";
