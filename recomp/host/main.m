@@ -59,7 +59,13 @@ static void *render_thread(void *arg)
         __atomic_store_n(&H->host_ready, 1, __ATOMIC_RELEASE);
         for (;;) {
             uint32_t wpos = __atomic_load_n(&H->write_pos, __ATOMIC_ACQUIRE);
+#if defined(__aarch64__)
             if (rpos == wpos) { if (++spins < 2000) { __asm__ volatile("yield"); continue; } usleep(50); continue; }
+#elif defined(__x86_64__)
+            if (rpos == wpos) { if (++spins < 2000) { __asm__ volatile("pause"); continue; } usleep(50); continue; }
+#else
+            if (rpos == wpos) { if (++spins < 2000) { continue; } usleep(50); continue; }
+#endif
             spins = 0;
             @autoreleasepool {
                 while (rpos != wpos) {
