@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build-intel:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     env:
       RELEASE_ARCH: x86_64
       TOOLKIT_ARCH: x86_64
@@ -27,6 +27,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Ensure Rosetta 2 for x86_64 verification
+        run: |
+          if [ "$(uname -m)" = "arm64" ]; then
+            if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              sudo softwareupdate --install-rosetta --agree-to-license
+            fi
+            arch -x86_64 uname -m
+          fi
 
       - name: Show build environment
         run: |
@@ -90,12 +99,16 @@ jobs:
           }
           EOF
           clang -arch x86_64 -O2 -I recomp/runtime "$RUNNER_TEMP/abi_check.c" recomp/runtime/rt.c -lm -o "$RUNNER_TEMP/abi_check"
+          file "$RUNNER_TEMP/abi_check" | grep -q "x86_64"
           "$RUNNER_TEMP/abi_check"
 
-      - name: Run unit test suite (x86_64)
+      - name: Run unit test suite (including x86_64 launcher & crash log)
         run: |
           chmod +x recomp/tests/run_tests.sh
           recomp/tests/run_tests.sh
+          clang -arch x86_64 -fobjc-arc -framework AppKit -framework Metal -framework QuartzCore -framework GameController -framework CoreText -framework ImageIO -lz recomp/tests/launcher_test.m -o "$RUNNER_TEMP/launcher_test_x86_64"
+          file "$RUNNER_TEMP/launcher_test_x86_64" | grep -q "x86_64"
+          DS_LAUNCHER_ASSETS="$PWD/assets/launcher" "$RUNNER_TEMP/launcher_test_x86_64"
 
       - name: Cache x86_64 toolkit downloads
         uses: actions/cache@v4
