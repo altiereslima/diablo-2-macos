@@ -31,6 +31,8 @@ step "frame trace shutdown"
 clang -O1 -g -fsanitize=address,undefined "$HERE/frame_trace_test.c" -o "$T/frame_trace_test" && "$T/frame_trace_test" || FAIL=1
 step "critical-section collisions"
 clang -O1 -g -fsanitize=address,undefined "$HERE/critical_sections_test.c" -o "$T/critical_sections_test" && "$T/critical_sections_test" || FAIL=1
+step "heap lifecycle and concurrency"
+clang -O1 -g -fsanitize=address,undefined -I "$RECOMP/runtime" -I "$RECOMP/runtime/win32" "$HERE/heap_lifecycle_test.c" "$RECOMP/runtime/win32/heap.c" "$RECOMP/runtime/win32/vm.c" -lpthread -o "$T/heap_lifecycle_test" && "$T/heap_lifecycle_test" || FAIL=1
 step "eax reverb"
 clang -O2 -I "$RECOMP/runtime/win32" "$HERE/eax_reverb_test.c" "$RECOMP/runtime/win32/eax_reverb.c" -o "$T/eax_reverb_test" && "$T/eax_reverb_test" || FAIL=1
 step "game list"

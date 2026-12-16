@@ -39,7 +39,7 @@ static int inited; static volatile int writing; static volatile uint64_t last_wr
 static volatile uint64_t hb[4], hb_count[4], t_start;      /* heartbeats: 0 frame, 1 message pump, 2 macOS UI, 3 shown on screen */
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }   /* stops while the Mac sleeps */
-static void on_thread_exit(void *p) { ThreadInfo *t = p; if (t) t->used = 0; }
+static void on_thread_exit(void *p) { ThreadInfo *t = p; if (t) { t->ctxp = 0; t->used = 0; } }
 
 void w32_crash_thread(const char *name)
 {
@@ -174,13 +174,12 @@ static void sysstr(const char *name, char *out, size_t cap) { size_t n = cap; if
 /* Writes a report and returns its path. kind: "crash", "hang". */
 const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint32_t guest_pc)
 {
-    if (!inited || writing) return 0;
-    writing = 1;
+    if (!inited || __atomic_exchange_n(&writing, 1, __ATOMIC_ACQ_REL)) return 0;
     time_t tt = time(0); struct tm tm; localtime_r(&tt, &tm);
     char stamp[32]; strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", &tm);
     snprintf(last_report, sizeof last_report, "%s/%s-%s.txt", report_dir, kind, stamp);
     int fd = open(last_report, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-    if (fd < 0) { writing = 0; return 0; }
+    if (fd < 0) { __atomic_store_n(&writing, 0, __ATOMIC_RELEASE); return 0; }
     collect_stacks();
     uint64_t now = now_ns();
     char when[64]; strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S %Z", &tm);
@@ -219,10 +218,12 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     uint32_t w32_tid(Ctx *);
     for (int k = 0; k < 256; k++) {
         ThreadInfo *t = &threads[k]; if (!t->used) continue;
-        Ctx *tc = t->ctxp ? *t->ctxp : 0; uint32_t tid = 0;
-        if (tc && tc->fs_base) g32(tc->fs_base + 0x24, &tid);
+        Ctx *tc = 0; uint32_t tid = 0, fsb = 0;
+        if (t->ctxp && safe_read(t->ctxp, &tc, sizeof tc) && tc && safe_read(&tc->fs_base, &fsb, sizeof fsb) && fsb)
+            g32(fsb + 0x24, &tid);
         dprintf(fd, "  [%s]\n", t->name);
         if (tid) dprintf(fd, "    Windows thread id %#x%s\n", tid, t == w32_ti ? " (this thread wrote the report)" : "");
+        else if (t == w32_ti) dprintf(fd, "    (this thread wrote the report)\n");
         write_wait(fd, t, now);
         write_stack(fd, t);
         write_calls(fd, t);
@@ -241,7 +242,8 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
 
     int lf = open(log_path, O_RDONLY);                       /* the end of the log */
     if (lf >= 0) {
-        off_t end = lseek(lf, 0, SEEK_END), from = end > 6000 ? end - 6000 : 0; char buf[6001];
+        static char buf[6001];
+        off_t end = lseek(lf, 0, SEEK_END), from = end > 6000 ? end - 6000 : 0;
         lseek(lf, from, SEEK_SET); ssize_t n = read(lf, buf, 6000); close(lf);
         if (n > 0) {
             buf[n] = 0; char *p = buf; if (from) { char *nl = strchr(p, '\n'); if (nl) p = nl + 1; }
@@ -250,7 +252,7 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     }
     close(fd);
     fprintf(stderr, "Diablo2Native: %s report written to %s\n", kind, last_report);
-    last_written = now_ns(); writing = 0;
+    last_written = now_ns(); __atomic_store_n(&writing, 0, __ATOMIC_RELEASE);
     return last_report;
 }
 const char *w32_crash_last_path(void) { return last_report[0] ? last_report : 0; }

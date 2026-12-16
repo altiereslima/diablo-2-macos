@@ -472,12 +472,13 @@ void w32_handle_closed(HObj *o)
 IMPL(kernel32, ExitProcess) { w32_exit(c, ARG(0)); }
 IMPL(kernel32, TerminateProcess) { if (ARG(0) == 0xffffffffu) w32_exit(c, ARG(1)); RET(0, 2); }
 static uint32_t unhandled_filter;
-IMPL(kernel32, SetUnhandledExceptionFilter) { uint32_t o = unhandled_filter; unhandled_filter = ARG(0); RET(o, 1); }
-uint32_t w32_unhandled_filter(void) { return unhandled_filter; }
+IMPL(kernel32, SetUnhandledExceptionFilter) { RET(__atomic_exchange_n(&unhandled_filter, ARG(0), __ATOMIC_ACQ_REL), 1); }
+uint32_t w32_unhandled_filter(void) { return __atomic_load_n(&unhandled_filter, __ATOMIC_ACQUIRE); }
 IMPL(kernel32, UnhandledExceptionFilter)
 {
     /* called from the C runtime's outermost __except filter: run the game's top-level filter */
-    if (unhandled_filter) { uint32_t a = ARG(0), r = w32_callback(c, unhandled_filter, 1, &a); if (r == 0xffffffffu) RET(r, 1); }
+    uint32_t uf = w32_unhandled_filter();
+    if (uf) { uint32_t a = ARG(0), r = w32_callback(c, uf, 1, &a); if (r == 0xffffffffu) RET(r, 1); }
     uint32_t rec = rt_r32(G_MEM, ARG(0));
     fprintf(stderr, "recomp: unhandled exception %08x at %08x (info %08x %08x), thread %x\n", rt_r32(G_MEM, rec), rt_r32(G_MEM, rec + 12),
             rt_r32(G_MEM, rec + 20), rt_r32(G_MEM, rec + 24), w32_tid(c));
@@ -628,7 +629,13 @@ IMPL(kernel32, DuplicateHandle)
     uint32_t h = ARG(1), out = ARG(3), r = 0;
     if (h == 0xfffffffeu) r = h_new(H_THREAD, w32_thread_obj(c->fs_base));
     else if (h == 0xffffffffu) r = h_new(H_PROCESS, 0);
-    else { HObj *o = h_get(h, 0); if (!o) { w32_set_last_error(c, 6); RET(0, 7); } o->refs++; r = h; }
+    else {
+        pthread_mutex_lock(&hlock);
+        HObj *o = h_get(h, 0);
+        if (!o) { pthread_mutex_unlock(&hlock); w32_set_last_error(c, 6); RET(0, 7); }
+        o->refs++; r = h;
+        pthread_mutex_unlock(&hlock);
+    }
     if (out) rt_w32(G_MEM, out, r);
     if (ARG(6) & 1) h_close(h);                                  /* DUPLICATE_CLOSE_SOURCE */
     RET(1, 7);

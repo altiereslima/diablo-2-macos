@@ -13,8 +13,11 @@
 #include <unistd.h>
 
 __thread Ctx *w32_cur_ctx;                     /* the guest context of this thread (set by thread entry points) */
+static __thread Ctx *outer_ctx;                /* outermost guest context across nested SEH dispatches */
 static __thread uint32_t exc_stack;            /* per-thread guest stack for running exception handlers */
 static __thread int exc_depth;
+static __thread int in_unhandled_filter;       /* 1 while running the game's top-level filter */
+static __thread sigjmp_buf unhandled_filter_jmp;
 int w32_protect_memory;
 extern uint32_t w32_unhandled_filter(void);
 
@@ -58,7 +61,9 @@ static int cxx_frame_handler(uint32_t h)
 int w32_dispatch(Ctx *c, uint32_t code, uint32_t flags, uint32_t addr, int n, const uint32_t *info)
 {
     if (exc_depth >= 6) { fprintf(stderr, "recomp: nested exceptions too deep (%s at %08x)\n", where(code), n > 1 ? info[1] : addr); return 0; }
-    uint32_t sp = ensure_exc_stack(); exc_depth++;
+    uint32_t sp = ensure_exc_stack();
+    if (!exc_depth) outer_ctx = c;
+    exc_depth++;
     static int seh_log = -1; if (seh_log < 0) seh_log = getenv("W32_SEHLOG") != 0;
     if (seh_log) fprintf(stderr, "recomp: dispatch %08x at %08x info %08x %08x (thread %x, depth %d)\n", code, addr, n > 0 ? info[0] : 0, n > 1 ? info[1] : 0, w32_tid(c), exc_depth);
     if (seh_log) {                                                              /* the chain, with each frame's state word */
@@ -69,6 +74,7 @@ int w32_dispatch(Ctx *c, uint32_t code, uint32_t flags, uint32_t addr, int n, co
     }
     uint32_t rec, cx, ptrs = build(c, sp, code, flags, addr, n, info, &rec, &cx);
     Ctx h = *c; h.esp = rec - 0x40;                                             /* handlers run below the records */
+    Ctx *prev_ctx = w32_cur_ctx; w32_cur_ctx = &h;
     int ok = 0;
     /* First touch of a reserved page (an archive view the game fills from its exception filter): C++ catch(...) frames
      * are passed over, as if built with /EHs semantics. Dungeon Siege II reads archive views inside catch(...) {
@@ -87,11 +93,22 @@ int w32_dispatch(Ctx *c, uint32_t code, uint32_t flags, uint32_t addr, int n, co
     }
     if (!ok) {                                                                  /* no frame handled it: top-level filter */
         uint32_t f = w32_unhandled_filter();
-        if (f) { uint32_t a = ptrs; h.esp = rec - 0x40; if (w32_callback(&h, f, 1, &a) == 0xffffffffu) ok = 1; }
+        if (f && !in_unhandled_filter) {
+            uint32_t a = ptrs; h.esp = rec - 0x40;
+            in_unhandled_filter = 1;
+            if (!sigsetjmp(unhandled_filter_jmp, 1)) {
+                if (w32_callback(&h, f, 1, &a) == 0xffffffffu) ok = 1;
+            } else {
+                fprintf(stderr, "recomp: top-level exception filter faulted; reporting original fault\n");
+            }
+            in_unhandled_filter = 0;
+        }
     }
     if (ok && rt_r32(G_MEM, cx + 0xb8) != addr)
         fprintf(stderr, "recomp: an exception handler changed the instruction pointer (%08x -> %08x): not supported\n", addr, rt_r32(G_MEM, cx + 0xb8));
+    w32_cur_ctx = prev_ctx;
     exc_depth--;
+    if (!exc_depth) outer_ctx = 0;
     return ok;
 }
 
@@ -119,6 +136,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
     if (c && w32_exiting_elsewhere()) _exit((int)w32_exit_code);
     if (c && G_MEM && a >= G_MEM && a < G_MEM + (1ull << 32)) {
         uint32_t ga = (uint32_t)(a - G_MEM);
+        if (in_unhandled_filter && vm_page_state(ga) != 1) siglongjmp(unhandled_filter_jmp, 1);
         struct __darwin_ucontext *u = uc;
 #if defined(__aarch64__)
         uint32_t esr = (uint32_t)u->uc_mcontext->__es.__esr;
@@ -220,7 +238,7 @@ IMPL(kernel32, RtlUnwind)
 }
 
 /* an exception was handled by an __except block further up: the dispatch in progress is abandoned */
-void w32_seh_abandon(void) { exc_depth = 0; }
+void w32_seh_abandon(void) { exc_depth = 0; in_unhandled_filter = 0; if (outer_ctx) { w32_cur_ctx = outer_ctx; outer_ctx = 0; } }
 
 /* CPU exceptions raised by recompiled code (illegal instruction, int n, int3): dispatched like hardware exceptions */
 int w32_raise_cpu_exception(Ctx *c, uint32_t pc, uint32_t code)

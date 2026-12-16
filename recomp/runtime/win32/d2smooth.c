@@ -85,7 +85,8 @@ void d2smooth_before_draw(void)
                 int32_t dx = t->cur[0] - t->prev[0], dy = t->cur[1] - t->prev[1];
                 if (dx > 0x40000 || dx < -0x40000 || dy > 0x40000 || dy < -0x40000) { memcpy(t->prev, t->cur, 16); }   /* a jump (teleport, town portal): no glide */
                 for (int k = 0; k < 4; k++) t->shown[k] = t->prev[k] + (int32_t)lround((double)(t->cur[k] - t->prev[k]) * a);
-                write4(path, t->shown); drawn[ndrawn++] = (int)(t - tr);
+                write4(path, t->shown);
+                if (ndrawn < NTRACK) drawn[ndrawn++] = (int)(t - tr);
             }
         }
     }

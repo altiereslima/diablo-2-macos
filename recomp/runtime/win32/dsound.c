@@ -26,7 +26,7 @@ typedef struct { int32_t direct, direct_hf, room, room_hf; float room_rolloff; i
                  int32_t occlusion; float occlusion_lf, occlusion_room; int32_t outside_hf; float air_absorption; uint32_t flags; } EaxBuffer;
 _Static_assert(sizeof(EaxListener) == 56 && sizeof(EaxBuffer) == 52, "EAX 2.0 layouts");
 typedef struct Buf {
-    int used, primary, refs; uint32_t obj, mem, size, flags;           /* guest object, guest ring, bytes */
+    int used, primary; _Atomic int refs; uint32_t obj, mem, size, flags; /* guest object, guest ring, bytes */
     int ch, bits, rate, align; double gain_l, gain_r; int32_t vol, pan; uint32_t freq;
     _Atomic uint32_t play; double frac; _Atomic int playing, looping;
     int *mem_refs;                                                     /* buffers sharing mem (DuplicateSoundBuffer) */
@@ -42,14 +42,15 @@ static EaxListener eax;                                                /* the en
 static EaxReverb *reverb; static _Atomic int eax_used;                 /* the room; whether the game uses EAX at all */
 #define SLICE 8192
 static float send[SLICE];                                              /* the room's input: the 3D sounds sent to it */
-static uint32_t vt_ds, vt_buf, vt_3d, vt_lis, vt_ks, ds_obj; static int ds_refs;
+static uint32_t vt_ds, vt_buf, vt_3d, vt_lis, vt_ks, ds_obj; static _Atomic int ds_refs;
 static AudioComponentInstance au; static _Atomic int primary_playing;
 static _Atomic uint32_t slice_max = 512;                  /* largest render the device asked for: the write cursor's lead */
 
 static Buf *B(uint32_t obj)                            /* any of a buffer's interface pointers -> the buffer */
 {
+    if (obj < 0x10000u) return 0;
     uint32_t k = rt_r32(G_MEM, obj + 4);
-    return k < NBUF && bufs[k].used && obj >= bufs[k].obj && obj - bufs[k].obj < 32 && !((obj - bufs[k].obj) & 7) ? &bufs[k] : 0;
+    return k < NBUF && bufs[k].used && !bufs[k].retired && obj >= bufs[k].obj && obj - bufs[k].obj < 32 && !((obj - bufs[k].obj) & 7) ? &bufs[k] : 0;
 }
 static float F(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
 /* the 3D gains of a buffer: distance attenuation and pan relative to the listener; *dist gets the distance */
@@ -192,16 +193,18 @@ static OSStatus render(void *u, AudioUnitRenderActionFlags *fl, const AudioTimeS
 }
 static int start_output(void)
 {
-    if (au) return 0;
+    pthread_mutex_lock(&lock);
+    if (au) { pthread_mutex_unlock(&lock); return 0; }
     AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0};
     AudioComponent comp = AudioComponentFindNext(0, &d);
-    if (!comp || AudioComponentInstanceNew(comp, &au)) return -1;
+    if (!comp || AudioComponentInstanceNew(comp, &au)) { pthread_mutex_unlock(&lock); return -1; }
     AudioStreamBasicDescription f = {OUT_RATE, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
     AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f);
     UInt32 maxf = 4096; AudioUnitSetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxf, sizeof maxf);   /* Bluetooth/USB devices render in big slices */
     AURenderCallbackStruct rc = {render, 0};
     AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &rc, sizeof rc);
-    if (AudioUnitInitialize(au) || AudioOutputUnitStart(au)) { AudioComponentInstanceDispose(au); au = 0; return -1; }
+    if (AudioUnitInitialize(au) || AudioOutputUnitStart(au)) { AudioComponentInstanceDispose(au); au = 0; pthread_mutex_unlock(&lock); return -1; }
+    pthread_mutex_unlock(&lock);
     return 0;
 }
 static void set_format(Buf *b, uint32_t wfx)
@@ -225,14 +228,17 @@ static void b_QueryInterface(Ctx *c)                   /* the buffer, its 3D int
     else if (iid == 0x279afa84u && b->primary && b->is3d) r = b->obj + 8;                        /* IDirectSound3DListener */
     else if (iid == 0x31efac30u) r = b->obj + 16;                                                 /* IKsPropertySet */
     LOG("buffer QueryInterface %08x -> %s\n", iid, r ? "ok" : "no interface");
-    rt_w32(G_MEM, out, r); if (r) b->refs++;
+    rt_w32(G_MEM, out, r); if (r) atomic_fetch_add_explicit(&b->refs, 1, memory_order_relaxed);
     RET(r ? DS_OK : DSERR_NOINTERFACE, 3);
 }
-static void b_AddRef(Ctx *c) { Buf *b = B(ARG(0)); RET(b ? ++b->refs : 0, 1); }
+static void b_AddRef(Ctx *c) { Buf *b = B(ARG(0)); RET(b ? (uint32_t)(atomic_fetch_add_explicit(&b->refs, 1, memory_order_relaxed) + 1) : 0, 1); }
 static void b_Release(Ctx *c)
 {
     Buf *b = B(ARG(0)); if (!b) RET(0, 1);
-    int r = --b->refs;
+    int cur = atomic_load_explicit(&b->refs, memory_order_acquire);
+    while (cur > 0 && !atomic_compare_exchange_weak_explicit(&b->refs, &cur, cur - 1, memory_order_acq_rel, memory_order_acquire)) {}
+    if (cur <= 0) RET(0, 1);
+    int r = cur - 1;
     if (!r) {
         b->playing = 0; pthread_mutex_lock(&lock);
         /* not freed here: render() walks bufs[] without the lock and may be mixing this slot right now; new_buf reclaims it
@@ -240,7 +246,7 @@ static void b_Release(Ctx *c)
         b->retired = 1; b->retired_pass = atomic_load_explicit(&render_pass, memory_order_acquire);
         pthread_mutex_unlock(&lock); LOG("release buffer\n");
     }
-    RET(r, 1);
+    RET((uint32_t)r, 1);
 }
 static void b_GetCaps(Ctx *c)
 {
@@ -319,8 +325,8 @@ static void b_Restore(Ctx *c) { RET(DS_OK, 1); }
 
 /* ---- IDirectSound ---- */
 static void d_QueryInterface(Ctx *c) { RET(DSERR_NOINTERFACE, 3); }
-static void d_AddRef(Ctx *c) { RET(++ds_refs, 1); }
-static void d_Release(Ctx *c) { int r = --ds_refs; RET(r < 0 ? 0 : r, 1); }
+static void d_AddRef(Ctx *c) { RET((uint32_t)(atomic_fetch_add_explicit(&ds_refs, 1, memory_order_relaxed) + 1), 1); }
+static void d_Release(Ctx *c) { int r = atomic_fetch_sub_explicit(&ds_refs, 1, memory_order_acq_rel) - 1; RET(r < 0 ? 0 : (uint32_t)r, 1); }
 static uint32_t new_buf(Buf **out)
 {
     pthread_mutex_lock(&lock);
@@ -350,8 +356,9 @@ static void d_CreateSoundBuffer(Ctx *c)
     b->ch = 2; b->bits = 16; b->rate = 22050; b->align = 4;
     if (wfx) set_format(b, wfx);
     if (!b->primary) {
-        if (!wfx || bytes < 4) { b->used = 0; RET(DSERR_INVALIDPARAM, 4); }
+        if (!wfx || bytes < 4) { pthread_mutex_lock(&lock); b->used = 0; pthread_mutex_unlock(&lock); RET(DSERR_INVALIDPARAM, 4); }
         b->size = bytes / b->align * b->align; b->mem = heap_alloc(w32_process_heap, 8, b->size);
+        if (!b->mem) { pthread_mutex_lock(&lock); b->used = 0; pthread_mutex_unlock(&lock); RET(DSERR_GENERIC, 4); }
         b->mem_refs = malloc(sizeof *b->mem_refs); *b->mem_refs = 1;
         memset(GP(b->mem), b->bits == 8 ? 0x80 : 0, b->size);
     }
@@ -372,6 +379,7 @@ static void d_DuplicateSoundBuffer(Ctx *c)                       /* (original, o
     Buf *o = B(ARG(1)), *b; if (!o || o->primary) RET(DSERR_INVALIDPARAM, 3);
     uint32_t obj = new_buf(&b); if (!obj) RET(DSERR_GENERIC, 3);
     pthread_mutex_lock(&lock);
+    if (!o->used || o->retired || o->primary) { b->used = 0; pthread_mutex_unlock(&lock); RET(DSERR_INVALIDPARAM, 3); }
     b->flags = o->flags; b->ch = o->ch; b->bits = o->bits; b->rate = o->rate; b->align = o->align; b->size = o->size; b->mem = o->mem;
     b->vol = o->vol; b->pan = o->pan; b->freq = o->freq; set_gain(b);
     b->is3d = o->is3d; b->mode = o->mode; memcpy(b->pos, o->pos, 12); memcpy(b->vel, o->vel, 12); b->mind = o->mind; b->maxd = o->maxd;

@@ -65,10 +65,14 @@ static uint32_t add_segment(Heap *h, uint32_t need)
     link_free(h, b);
     return b;
 }
-static Heap *H(uint32_t handle)
+static Heap *H_lock(uint32_t handle)
 {
-    for (int k = 0; k < nheaps; k++) if (heaps[k] && heaps[k]->handle == handle) return heaps[k];
-    return 0;
+    pthread_mutex_lock(&heaps_lock);
+    Heap *h = 0;
+    for (int k = 0; k < nheaps; k++) if (heaps[k] && heaps[k]->handle == handle) { h = heaps[k]; break; }
+    if (h) pthread_mutex_lock(&h->lock);
+    pthread_mutex_unlock(&heaps_lock);
+    return h;
 }
 uint32_t heap_create(uint32_t initial, uint32_t max)
 {
@@ -95,12 +99,15 @@ uint32_t heap_create(uint32_t initial, uint32_t max)
 }
 int heap_destroy(uint32_t handle)
 {
-    Heap *h = H(handle);
-    if (!h || handle == w32_process_heap) return 0;
-    for (int k = 0; k < h->nsegs; k++) vm_free(h->segs[k], 0, 0x8000);
+    if (handle == w32_process_heap) return 0;
     pthread_mutex_lock(&heaps_lock);
-    for (int k = 0; k < nheaps; k++) if (heaps[k] == h) heaps[k] = 0;
+    Heap *h = 0;
+    for (int k = 0; k < nheaps; k++) if (heaps[k] && heaps[k]->handle == handle) { h = heaps[k]; heaps[k] = 0; break; }
+    if (h) pthread_mutex_lock(&h->lock);
     pthread_mutex_unlock(&heaps_lock);
+    if (!h) return 0;
+    for (int k = 0; k < h->nsegs; k++) vm_free(h->segs[k], 0, 0x8000);
+    pthread_mutex_unlock(&h->lock);
     pthread_mutex_destroy(&h->lock); free(h->segs); free(h); return 1;
 }
 static uint32_t take(Heap *h, uint32_t b, uint32_t need, uint32_t req)
@@ -128,15 +135,14 @@ static uint32_t alloc_locked(Heap *h, uint32_t size)
 }
 uint32_t heap_alloc(uint32_t handle, uint32_t flags, uint32_t size)
 {
-    Heap *h = H(handle); if (!h) return 0;
-    pthread_mutex_lock(&h->lock);
+    Heap *h = H_lock(handle); if (!h) return 0;
     uint32_t p = alloc_locked(h, size);
     pthread_mutex_unlock(&h->lock);
     if (p && (flags & HEAP_ZERO_MEMORY)) memset(G_MEM + p, 0, size);
     return p;
 }
 static int valid(Heap *h, uint32_t p)
-{ return p >= 0x10000 && (R32x(p - HDR) & INUSE) && R32x(p - HDR + 12) == h->handle && SZ(p - HDR); }
+{ return p >= 0x10000 && !(p & 15u) && (R32x(p - HDR) & INUSE) && R32x(p - HDR + 12) == h->handle && SZ(p - HDR); }
 static void free_locked(Heap *h, uint32_t b)
 {
     uint32_t sz = SZ(b), prev = R32x(b + 4), nx = b + sz;
@@ -147,22 +153,28 @@ static void free_locked(Heap *h, uint32_t b)
 }
 int heap_free(uint32_t handle, uint32_t p)
 {
-    Heap *h = H(handle);
     if (!p) return 1;
-    if (!h || !valid(h, p)) return 0;
-    pthread_mutex_lock(&h->lock); free_locked(h, p - HDR); pthread_mutex_unlock(&h->lock);
+    Heap *h = H_lock(handle);
+    if (!h) return 0;
+    if (!valid(h, p)) { pthread_mutex_unlock(&h->lock); return 0; }
+    free_locked(h, p - HDR);
+    pthread_mutex_unlock(&h->lock);
     return 1;
 }
 uint32_t heap_size(uint32_t handle, uint32_t p)
 {
-    Heap *h = H(handle);
-    return h && valid(h, p) ? R32x(p - HDR + 8) : 0xffffffffu;
+    Heap *h = H_lock(handle);
+    if (!h) return 0xffffffffu;
+    uint32_t sz = valid(h, p) ? R32x(p - HDR + 8) : 0xffffffffu;
+    pthread_mutex_unlock(&h->lock);
+    return sz;
 }
 uint32_t heap_realloc(uint32_t handle, uint32_t flags, uint32_t p, uint32_t size)
 {
-    Heap *h = H(handle);
-    if (!h || size > 0x7ff00000u || !valid(h, p)) return 0;
-    pthread_mutex_lock(&h->lock);
+    if (size > 0x7ff00000u) return 0;
+    Heap *h = H_lock(handle);
+    if (!h) return 0;
+    if (!valid(h, p)) { pthread_mutex_unlock(&h->lock); return 0; }
     uint32_t b = p - HDR, sz = SZ(b), old = R32x(b + 8), need = (size + HDR + 15) & ~15u, r = 0;
     if (need < MINBLK) need = MINBLK;
     uint32_t nx = b + sz;
